@@ -53,7 +53,7 @@ jobs:
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds-android
 
   mac:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Build Apple silicon app
@@ -82,7 +82,7 @@ jobs:
           unzip -o -q ffmpeg.zip -d "$BIN" && unzip -o -q ffprobe.zip -d "$BIN"
           chmod +x "$BIN"/*
           ls -la "$BIN"
-          "$BIN/ffmpeg" -version | head -1
+          file "$BIN"/*
       - name: Sign and make DMG
         working-directory: mac
         run: |
