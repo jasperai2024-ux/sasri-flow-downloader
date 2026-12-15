@@ -49,11 +49,12 @@ object Http {
                 ?: Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)
         }
         if (n.isNullOrBlank()) n = runCatching { URLDecoder.decode(url.substringBefore('?').substringAfterLast('/'), "UTF-8") }.getOrNull()
-        if (n.isNullOrBlank()) n = "download"
-        if (!n.contains('.')) {
-            android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { n += ".$it" }
+        var name: String = if (n.isNullOrBlank()) "download" else n
+        if (!name.contains('.')) {
+            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            if (ext != null) name += ".$ext"
         }
-        return n.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
     }
 
     suspend fun download(id: String) = coroutineScope {
