@@ -42,8 +42,14 @@ jobs:
           if [ -n "$APK_TEMP_KEY" ]; then N=SaSri-Flow-Downloader-2.0.0-tempkey.apk; else N=SaSri-Flow-Downloader-2.0.0.apk; fi
           cp app/build/outputs/apk/release/app-release.apk "out/$N"
           ls -la out
-      - uses: actions/upload-artifact@v4
-        with: { name: android, path: out }
+      - name: Publish android build
+        run: |
+          cd out
+          for f in *; do if [ $(stat -c%s "$f") -gt 90000000 ]; then split -b 90m "$f" "$f.part-"; rm "$f"; fi; done
+          ls -la
+          git init -q -b flow-builds-android
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "build ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds-android
 
   mac:
     runs-on: macos-14
@@ -92,20 +98,22 @@ jobs:
           touch ../build.log; tail -c 60000 ../build.log > build.log
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm log
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-ci-log-mac
-      - uses: actions/upload-artifact@v4
-        with: { name: mac, path: out }
-
-  publish:
-    needs: [android, mac]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
-      - name: Publish to the builds branch
+      - name: Publish mac build
         run: |
           cd out
-          for f in *; do if [ $(stat -c%s "$f") -gt 90000000 ]; then split -b 90m -d "$f" "$f.part"; rm "$f"; fi; done
-          sha256sum * > SHA256SUMS.txt; ls -la
-          git init -q -b flow-builds
+          for f in *; do if [ $(stat -f%z "$f") -gt 90000000 ]; then split -b 90m "$f" "$f.part-"; rm "$f"; fi; done
+          ls -la
+          git init -q -b flow-builds-mac
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "build ${{ github.run_number }}"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds-mac
+
+  status:
+    needs: [android, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir st && cd st && git init -q -b flow-status
+          printf 'run=%s\nandroid=%s\nmac=%s\n' "${{ github.run_number }}" "${{ needs.android.result }}" "${{ needs.mac.result }}" > status.txt
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm status
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-status
