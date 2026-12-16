@@ -6,3 +6,4 @@ local.properties
 *.keystore
 mac/.build/
 .DS_Store
+mac-app/node_modules/
