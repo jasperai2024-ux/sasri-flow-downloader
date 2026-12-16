@@ -41,7 +41,7 @@ jobs:
       - run: |
           mkdir out
           if [ -n "$APK_TEMP_KEY" ]; then N=SaSri-Flow-Downloader-2.0.0-tempkey.apk; else N=SaSri-Flow-Downloader-2.0.0.apk; fi
-          sed -i 's/2.0.0/2.0.1/' /dev/null; N=${N/2.0.0/2.0.1}; cp app/build/outputs/apk/release/app-release.apk "out/$N"
+          N=${N/2.0.0/2.0.1}; cp app/build/outputs/apk/release/app-release.apk "out/$N"
           ls -la out
       - name: Publish android build
         run: |
