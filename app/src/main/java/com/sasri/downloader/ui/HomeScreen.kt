@@ -65,6 +65,7 @@ import com.sasri.downloader.engine.Status
 import com.sasri.downloader.engine.fmtEta
 import com.sasri.downloader.engine.fmtSize
 import com.sasri.downloader.engine.fmtSpeed
+import com.sasri.downloader.engine.Vpn
 
 @Composable
 fun HomeScreen() {
@@ -83,7 +84,10 @@ fun HomeScreen() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.logo_compact), "SaSri", Modifier.height(32.dp))
             Spacer(Modifier.weight(1f))
-            Pill("VPN", dot = C.Muted, onClick = { Ui.tab.value = Tab.Vpn })
+            val vpn by Vpn.state.collectAsState()
+            Pill(when (vpn) { Vpn.State.ON -> "VPN on"; Vpn.State.CONNECTING -> "VPN…"; else -> "VPN off" },
+                dot = when (vpn) { Vpn.State.ON -> C.Green; Vpn.State.CONNECTING -> C.Violet; else -> C.Muted },
+                color = if (vpn == Vpn.State.ON) C.Mint else C.Soft, onClick = { Ui.tab.value = Tab.Vpn })
             Spacer(Modifier.width(10.dp))
             Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Color(0x2EFFFFFF), CircleShape).clickable { Ui.tab.value = Tab.Settings }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Settings, "Settings", tint = C.Text, modifier = Modifier.size(20.dp))
@@ -94,34 +98,7 @@ fun HomeScreen() {
             Spacer(Modifier.height(6.dp))
             Text("Links, videos, playlists and sound, in one place.", style = Body.copy(color = C.Muted))
         }
-        Glass(pad = 16.dp) {
-            Row(
-                Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x8C080C28)).border(1.dp, Color(0x59A0AFFF), RoundedCornerShape(12.dp)).padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.weight(1f)) {
-                    if (link.isEmpty()) Text("Paste a link", color = C.Muted, fontSize = 15.sp)
-                    BasicTextField(link, { Ui.linkField.value = it }, singleLine = true, textStyle = TextStyle(color = C.Text, fontSize = 15.sp),
-                        cursorBrush = SolidColor(C.Cyan), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { go() }), modifier = Modifier.fillMaxWidth())
-                }
-                if (link.isNotEmpty()) Icon(Icons.Outlined.Close, "Clear", tint = C.Muted, modifier = Modifier.size(36.dp).clip(CircleShape).clickable { Ui.linkField.value = "" }.padding(8.dp))
-                else Box(Modifier.height(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x1FFFFFFF)).clickable {
-                    ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()?.let { Ui.linkField.value = it.trim() }
-                }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text("Paste", color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
-            }
-            Spacer(Modifier.height(12.dp))
-            GradButton("Download", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, enabled = link.isNotBlank()) { go() }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                prefsTick
-                val q = Net.preferredHeight()
-                Pill("Smart · ${if (q <= 0) "Best" else "${q}p"}${if (Prefs.dataSaver && Net.metered()) " on data" else ""}", onClick = { Ui.tab.value = Tab.Settings })
-                Pill("Wi-Fi only", selected = Prefs.wifiOnly, onClick = { Prefs.wifiOnly = !Prefs.wifiOnly; Downloads.schedule() })
-                Pill("${Prefs.maxFiles} at a time", onClick = { Ui.tab.value = Tab.Settings })
-            }
-            if (engineErr != null) { Spacer(Modifier.height(10.dp)); Text("Video sites are unavailable: $engineErr", style = Small.copy(color = C.Red)) }
-        }
+        NewDownloadCard()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Stat("${items.count { it.status == Status.RUNNING }}", "Downloading", Modifier.weight(1f))
             Stat("${saved.size}", "Saved files", Modifier.weight(1f))

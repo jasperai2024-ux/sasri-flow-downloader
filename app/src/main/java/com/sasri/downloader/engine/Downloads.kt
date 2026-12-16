@@ -4,6 +4,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -43,6 +47,8 @@ data class Item(
     val url: String,
     val title: String,
     val site: Boolean = false,          // true = handled by yt-dlp
+    val torrent: Boolean = false,       // magnet link or a saved .torrent file path
+    val auto: Boolean = false,          // decide file vs. video page when it starts
     val format: String? = null,         // yt-dlp format selector
     val audioOnly: Boolean = false,
     val subs: Boolean = false,
@@ -66,7 +72,7 @@ data class Item(
     val kind: String get() = kindOf(mime, fileName ?: title)
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("id", id); put("url", url); put("title", title); put("site", site)
+        put("id", id); put("url", url); put("title", title); put("site", site); put("torrent", torrent); put("auto", auto)
         put("format", format); put("audioOnly", audioOnly); put("subs", subs)
         put("trimFrom", trimFrom); put("trimTo", trimTo); put("label", label)
         put("status", status); put("progress", progress.toDouble()); put("done", done); put("total", total)
@@ -81,7 +87,7 @@ data class Item(
             val pa = o.optJSONArray("parts") ?: JSONArray()
             return Item(
                 id = o.getString("id"), url = o.getString("url"), title = o.optString("title"),
-                site = o.optBoolean("site"), format = s("format"), audioOnly = o.optBoolean("audioOnly"),
+                site = o.optBoolean("site"), torrent = o.optBoolean("torrent"), auto = o.optBoolean("auto"), format = s("format"), audioOnly = o.optBoolean("audioOnly"),
                 subs = o.optBoolean("subs"), trimFrom = s("trimFrom"), trimTo = s("trimTo"), label = o.optString("label"),
                 status = o.optString("status", Status.QUEUED), progress = o.optDouble("progress", 0.0).toFloat(),
                 done = o.optLong("done"), total = o.optLong("total"), fileName = s("fileName"), mime = s("mime"),
@@ -106,24 +112,47 @@ fun kindOf(mime: String?, name: String): String {
     }
 }
 
-/** Simple settings store. */
+/**
+ * Settings. Each value is Compose state, so every screen that shows it updates the moment it changes.
+ */
 object Prefs {
     private lateinit var sp: SharedPreferences
     val changes = MutableStateFlow(0)
     fun init(c: Context) { sp = c.getSharedPreferences("sasri", Context.MODE_PRIVATE) }
-    private fun bump() { changes.value++ }
-    var maxFiles: Int get() = sp.getInt("maxFiles", 3); set(v) { sp.edit().putInt("maxFiles", v).apply(); bump() }
-    var connections: Int get() = sp.getInt("connections", 16); set(v) { sp.edit().putInt("connections", v).apply(); bump() }
-    var wifiOnly: Boolean get() = sp.getBoolean("wifiOnly", false); set(v) { sp.edit().putBoolean("wifiOnly", v).apply(); bump() }
-    var autoPaste: Boolean get() = sp.getBoolean("autoPaste", true); set(v) { sp.edit().putBoolean("autoPaste", v).apply(); bump() }
-    var quality: Int get() = sp.getInt("quality", 1080); set(v) { sp.edit().putInt("quality", v).apply(); bump() }
-    var dataSaver: Boolean get() = sp.getBoolean("dataSaver", true); set(v) { sp.edit().putBoolean("dataSaver", v).apply(); bump() }
-    var adBlock: Boolean get() = sp.getBoolean("adBlock", true); set(v) { sp.edit().putBoolean("adBlock", v).apply(); bump() }
-    var subsLang: String get() = sp.getString("subsLang", "en") ?: "en"; set(v) { sp.edit().putString("subsLang", v).apply(); bump() }
-    var lastClip: String get() = sp.getString("lastClip", "") ?: ""; set(v) { sp.edit().putString("lastClip", v).apply() }
-    var shortcuts: String
-        get() = sp.getString("shortcuts", "Vimeo|https://vimeo.com\nArchive|https://archive.org/details/movies\nPexels|https://www.pexels.com/videos/") ?: ""
-        set(v) { sp.edit().putString("shortcuts", v).apply(); bump() }
+
+    private class P<T>(val key: String, val def: T) : ReadWriteProperty<Any?, T> {
+        private var st: MutableState<T>? = null
+        @Suppress("UNCHECKED_CAST")
+        private fun state(): MutableState<T> = st ?: mutableStateOf(
+            when (def) {
+                is Int -> sp.getInt(key, def) as T
+                is Boolean -> sp.getBoolean(key, def) as T
+                is String -> (sp.getString(key, def) ?: def) as T
+                else -> def
+            }
+        ).also { st = it }
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state().value
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+            state().value = value
+            sp.edit().apply {
+                when (value) { is Int -> putInt(key, value); is Boolean -> putBoolean(key, value); is String -> putString(key, value) }
+            }.apply()
+            changes.value++
+        }
+    }
+
+    var maxFiles by P("maxFiles", 3)
+    var connections by P("connections", 16)
+    var wifiOnly by P("wifiOnly", false)
+    var autoPaste by P("autoPaste", true)
+    var quality by P("quality", 1080)
+    var dataSaver by P("dataSaver", true)
+    var adBlock by P("adBlock", true)
+    var popupBlock by P("popupBlock", true)
+    var subsLang by P("subsLang", "en")
+    var vpnAuto by P("vpnAuto", false)
+    var lastClip by P("lastClip", "")
+    var shortcuts by P("shortcuts", "Google|https://www.google.com\nVimeo|https://vimeo.com\nArchive|https://archive.org/details/movies\nPexels|https://www.pexels.com/videos/")
 }
 
 object Net {
@@ -174,6 +203,7 @@ object Downloads {
     fun pause(id: String) {
         update(id, true) { it.copy(status = Status.PAUSED, speed = 0) }
         if (get(id)?.site == true) Ytdlp.stop(id)
+        if (get(id)?.torrent == true) Torrents.stop(id)
         jobs.remove(id)?.cancel()
         schedule()
     }
@@ -183,6 +213,7 @@ object Downloads {
     fun remove(id: String, deleteFile: Boolean) {
         val it = get(id) ?: return
         if (it.site) Ytdlp.stop(id)
+        if (it.torrent) Torrents.stop(id)
         jobs.remove(id)?.cancel()
         workDir(id).deleteRecursively()
         if (deleteFile) it.uri?.let { u -> runCatching { App.instance.contentResolver.delete(Uri.parse(u), null, null) } }
@@ -208,7 +239,21 @@ object Downloads {
             update(q.id, true) { it.copy(status = Status.RUNNING, error = null) }
             jobs[q.id] = App.appScope.launch(Dispatchers.IO) {
                 try {
-                    if (q.site) Ytdlp.download(q.id) else Http.download(q.id)
+                    var cur = get(q.id) ?: return@launch
+                    if (cur.auto) {
+                        val page = runCatching { Http.head(cur.url).isPage }.getOrDefault(true)
+                        val h = Net.preferredHeight()
+                        update(q.id, true) {
+                            if (page) it.copy(auto = false, site = true, format = if (h > 0) "bv*[height<=$h]+ba/b[height<=$h]/b" else "bv*+ba/b", label = if (h > 0) "${h}p" else "Best")
+                            else it.copy(auto = false)
+                        }
+                        cur = get(q.id)!!
+                    }
+                    when {
+                        cur.torrent -> Torrents.download(q.id)
+                        cur.site -> Ytdlp.download(q.id)
+                        else -> Http.download(q.id)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -231,13 +276,13 @@ object Downloads {
     fun workDir(id: String): File = File(App.instance.getExternalFilesDir(null) ?: App.instance.filesDir, "work/$id").apply { mkdirs() }
 
     /** Move a finished file into the phone's Downloads/SaSri folder. Returns a content Uri. */
-    fun publish(file: File, name: String, mime: String): String {
+    fun publish(file: File, name: String, mime: String, sub: String = ""): String {
         val ctx = App.instance
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SaSri")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SaSri" + (if (sub.isNotBlank()) "/$sub" else ""))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -248,7 +293,7 @@ object Downloads {
             file.delete()
             return uri.toString()
         } else {
-            val dir = File(ctx.getExternalFilesDir(null), "SaSri").apply { mkdirs() }
+            val dir = File(ctx.getExternalFilesDir(null), "SaSri" + (if (sub.isNotBlank()) "/$sub" else "")).apply { mkdirs() }
             val dest = File(dir, name)
             if (!file.renameTo(dest)) { file.copyTo(dest, true); file.delete() }
             return FileProvider.getUriForFile(ctx, "com.sasri.downloader.files", dest).toString()

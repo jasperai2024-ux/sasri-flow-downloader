@@ -37,6 +37,7 @@ object Ytdlp {
         return try {
             val req = YoutubeDLRequest(clean).apply {
                 addOption("-J"); addOption("--flat-playlist"); addOption("--no-warnings")
+                if (Vpn.isOn) addOption("--proxy", "socks5://127.0.0.1:${Vpn.SOCKS_PORT}")
             }
             val out = YoutubeDL.getInstance().execute(req).out
             val j = JSONObject(out.substring(out.indexOf('{')))
@@ -100,6 +101,7 @@ object Ytdlp {
             addOption("-o", File(dir, "%(title).90B.%(ext)s").absolutePath)
             addOption("--no-playlist"); addOption("--no-mtime"); addOption("--newline")
             addOption("-N", minOf(8, Prefs.connections).toString())
+            if (Vpn.isOn) addOption("--proxy", "socks5://127.0.0.1:${Vpn.SOCKS_PORT}")
             if (item.audioOnly) {
                 addOption("-f", "ba/b"); addOption("-x"); addOption("--audio-format", "mp3"); addOption("--audio-quality", "0")
                 addOption("--embed-metadata")

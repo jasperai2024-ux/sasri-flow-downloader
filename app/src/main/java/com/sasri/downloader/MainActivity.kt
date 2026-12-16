@@ -92,7 +92,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
     private fun handle(i: Intent?) {
+        if (i?.action == Intent.ACTION_VIEW) {
+            val d = i.data ?: return
+            val ok = if (d.scheme == "magnet") com.sasri.downloader.ui.TorrentAdd.magnet(d.toString()) else com.sasri.downloader.ui.TorrentAdd.file(this, d)
+            if (ok) { Ui.tab.value = Tab.Home; android.widget.Toast.makeText(this, "Torrent added to downloads", android.widget.Toast.LENGTH_SHORT).show() }
+            return
+        }
         if (i?.action == Intent.ACTION_SEND) {
+            val shared = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+            Regex("magnet:\\?\\S+").find(shared)?.value?.let { if (com.sasri.downloader.ui.TorrentAdd.magnet(it)) { Ui.tab.value = Tab.Home; return } }
             val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
             val url = Regex("https?://\\S+").find(text)?.value ?: return
             Ui.linkField.value = url; Ui.tab.value = Tab.Home; Ui.sheetUrl.value = url

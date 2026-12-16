@@ -22,6 +22,7 @@ class App : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
         )
+        if (Prefs.vpnAuto) com.sasri.downloader.engine.Vpn.start()
         appScope.launch(Dispatchers.IO) {
             try {
                 YoutubeDL.getInstance().init(this@App)

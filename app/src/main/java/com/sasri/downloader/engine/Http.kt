@@ -22,9 +22,14 @@ const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like 
 data class Head(val fileName: String, val mime: String, val size: Long, val ranges: Boolean, val isPage: Boolean)
 
 object Http {
-    val client: OkHttpClient = OkHttpClient.Builder()
+    private val base: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS)
         .followRedirects(true).retryOnConnectionFailure(true).build()
+    private val viaVpn: OkHttpClient by lazy {
+        base.newBuilder().proxy(Vpn.proxy).connectTimeout(45, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
+    }
+    /** Goes through the SaSri VPN while it is on. */
+    val client: OkHttpClient get() = if (Vpn.isOn) viaVpn else base
 
     private fun req(url: String, range: String? = null): Request =
         Request.Builder().url(url).header("User-Agent", UA).apply { if (range != null) header("Range", range) }.build()

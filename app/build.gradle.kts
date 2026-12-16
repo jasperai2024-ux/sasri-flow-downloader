@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "com.sasri.downloader"
         minSdk = 26; targetSdk = 35
-        versionCode = 200; versionName = "2.0.0"
+        versionCode = 201; versionName = "2.0.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
@@ -47,4 +47,11 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("info.guardianproject:tor-android:0.4.8.17.2")
+    implementation("info.guardianproject:jtorctl:0.4.5.7")
+    val lt = "2.1.0-39"
+    implementation("org.libtorrent4j:libtorrent4j:$lt")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$lt")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:$lt")
 }
