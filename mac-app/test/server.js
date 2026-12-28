@@ -2,7 +2,7 @@
 'use strict';
 const http = require('http');
 const BIG = Buffer.alloc(6e6, 'sasri');
-const page = port => `<!doctype html><title>Test page</title><style>body{font:16px sans-serif}a,button{display:block;margin:6px;width:220px;height:24px}</style>
+const page = port => `<!doctype html><title>Test page</title><meta name="viewport" content="width=device-width"><style>body{font:16px sans-serif}a,button{display:block;margin:12px 6px;width:260px;height:36px}</style>
 <a id="plain" href="/file.zip">zip</a>
 <a id="auth" href="/private/report.pdf">members only</a>
 <a id="blank" target="_blank" href="/other.zip">new window</a>

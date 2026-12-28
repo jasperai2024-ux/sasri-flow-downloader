@@ -13,7 +13,7 @@ android {
         // -PsideBySide installs as its own app next to an existing SaSri Flow, so nothing is replaced.
         val side = project.hasProperty("sideBySide")
         if (side) applicationIdSuffix = ".v202"
-        manifestPlaceholders["appLabel"] = if (side) "SaSri Flow 2.0.3" else "SaSri Flow"
+        manifestPlaceholders["appLabel"] = if (side) "SaSri 2.0.3" else "SaSri Flow"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + (if (project.hasProperty("emulator")) listOf("x86_64") else emptyList()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

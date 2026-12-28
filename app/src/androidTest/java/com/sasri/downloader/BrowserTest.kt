@@ -96,7 +96,7 @@ class BrowserTest {
     @After fun stop() { app.close() }
 
     @Test fun a_screens() {
-        for (t in Tab.entries) { ui { Ui.tab.value = t }; SystemClock.sleep(1800); shot("screen-${t.name.lowercase()}") }
+        for (t in Tab.entries) { ui { Ui.tab.value = t }; SystemClock.sleep(2200); shot("screen-${t.name.lowercase()}") }
     }
     @Test fun b_ordinaryLink() = download("plain", "file.zip", 6_000_000)
     @Test fun c_behindSignIn() = download("auth", "report.pdf", 12)
