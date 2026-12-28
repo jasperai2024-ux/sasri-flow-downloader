@@ -198,6 +198,27 @@ object Downloads {
         runCatching { store.writeText(JSONArray().apply { items.value.forEach { put(it.toJson()) } }.toString()) }
     }
 
+    /**
+     * The same thing already saved (and still on the phone) or on its way, or null.
+     * Same link counts, and so does the same file name with exactly the same size.
+     * For videos the choice must match too: the MP3 of a video you have is not a duplicate.
+     */
+    fun duplicateOf(p: Item): Item? {
+        fun link(u: String) = u.substringBefore('#')
+        fun same(i: Item): Boolean {
+            if (p.auto) return link(i.url) == link(p.url)
+            if (i.site || p.site) return i.site && p.site && link(i.url) == link(p.url) && i.audioOnly == p.audioOnly && i.label == p.label && i.trimFrom == p.trimFrom && i.trimTo == p.trimTo
+            if (link(i.url) == link(p.url)) return true
+            return p.fileName != null && p.total > 0 && i.total == p.total && (i.title == p.fileName || i.fileName == p.fileName)
+        }
+        val found = items.value.filter { it.id != p.id && same(it) }
+        return found.firstOrNull { it.status == Status.DONE && exists(it.uri) }
+            ?: found.firstOrNull { it.status == Status.RUNNING || it.status == Status.QUEUED || it.status == Status.WAITING || it.status == Status.PAUSED }
+    }
+
+    private fun exists(uri: String?): Boolean = uri != null &&
+        runCatching { App.instance.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } }.getOrNull() == true
+
     fun add(item: Item) {
         items.update { listOf(item) + it }
         save(); schedule()

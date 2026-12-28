@@ -60,15 +60,15 @@ document.querySelectorAll('[data-go]').forEach(el => el.addEventListener('click'
 $('#page-home').addEventListener('scroll', e => document.body.style.setProperty('--scrolled', Math.min(1, e.target.scrollTop / 400)));
 
 // ---------- HOME ----------
-function addMagnet(m) {
-  m = m.trim(); if (!m.startsWith('magnet:?')) return false;
+function magnetItem(m) {
+  m = m.trim(); if (!m.startsWith('magnet:?')) return null;
   const dn = /[?&]dn=([^&]+)/.exec(m);
-  S.add({ url: m, title: dn ? decodeURIComponent(dn[1].replace(/\+/g, ' ')) : 'Torrent', torrent: true, label: 'Torrent' });
-  return true;
+  let title = 'Torrent'; if (dn) try { title = decodeURIComponent(dn[1].replace(/\+/g, ' ')); } catch {}
+  return { url: m, title, torrent: true, label: 'Torrent' };
 }
 function startLink() {
   let u = (st.link || '').trim(); if (!u) return;
-  if (u.startsWith('magnet:')) { addMagnet(u); st.link = ''; toast('Torrent added to downloads'); renderHome(); return; }
+  if (u.startsWith('magnet:')) { const m = magnetItem(u); if (m) addDownloads(m, () => { st.link = ''; toast('Torrent added to downloads'); renderHome(); }); return; }
   if (!/^https?:/i.test(u)) u = 'https://' + u;
   openSheet(u);
 }
@@ -138,7 +138,7 @@ function bindHome() {
   if (mi) {
     mi.oninput = () => { st.magnet = mi.value; $('#magBtn').disabled = !mi.value.trim().startsWith('magnet:'); };
     $('#pasteMag').onclick = async () => { st.magnet = (await S.clipboard()).trim(); renderHome(); };
-    $('#magBtn').onclick = () => { if (addMagnet(st.magnet)) { st.magnet = ''; toast('Torrent added to downloads'); renderHome(); } };
+    $('#magBtn').onclick = () => { const m = magnetItem(st.magnet); if (m) addDownloads(m, () => { st.magnet = ''; toast('Torrent added to downloads'); renderHome(); }); };
     $('#torFile').onclick = async () => { const r = await S.chooseTorrent(); if (r) { S.add({ url: r.path, title: r.name, torrent: true, label: 'Torrent' }); toast('Torrent added to downloads'); } };
   }
   const ma = $('#manyIn');
@@ -147,10 +147,8 @@ function bindHome() {
     const upd = () => { const n = links().length; $('#manyLabel').textContent = n ? `Download ${n} link${n === 1 ? '' : 's'}` : 'Download'; $('#manyBtn').disabled = !n; };
     ma.oninput = () => { st.many = ma.value; upd(); }; upd();
     $('#manyBtn').onclick = () => {
-      const l = links(); const files = [];
-      l.forEach(u => { if (u.startsWith('magnet:')) addMagnet(u); else files.push({ url: u, title: u, auto: true }); });
-      if (files.length) S.add(files);
-      st.many = ''; toast(`${l.length} added to downloads`); renderHome();
+      const l = links().map(u => magnetItem(u) || { url: u, title: u, auto: true });
+      if (l.length) addDownloads(l, n => { st.many = ''; toast(n === 1 ? 'Added to downloads' : `${n} added to downloads`); renderHome(); });
     };
   }
   $('#folderChip').onclick = () => S.openFolder();
@@ -183,7 +181,7 @@ async function openSheet(url, sniffed = [], wc = null) {
     const h = p.head;
     panel.innerHTML = head(h.fileName, [h.size > 0 ? fmtSize(h.size) : 'Size unknown', h.ranges && !p.web ? `up to ${st.prefs.connections} connections` : ''].filter(Boolean).join(' · '), kindOf(h.fileName))
       + `<button class="btn" id="shGo">${ICON.dl}Download</button>` + note;
-    $('#shGo').onclick = async () => { if (p.web && await S.webDownload(wc, p.url)) { closeSheet(); return; } S.add({ url: p.url, title: h.fileName, fileName: h.fileName, total: h.size, label: fmtSize(h.size) }); done(1); };
+    $('#shGo').onclick = async () => { if (p.web && await S.webDownload(wc, p.url)) { closeSheet(); return; } addDownloads({ url: p.url, title: h.fileName, fileName: h.fileName, total: h.size, label: fmtSize(h.size) }, done); };
   } else if (p.kind === 'video') {
     const vids = p.options.filter(o => !o.audioOnly), pref = st.prefs.quality;
     let pick = (pref > 0 ? vids.find(o => o.height > 0 && o.height <= pref) : vids[0]) || vids[vids.length - 1] || p.options[0];
@@ -200,8 +198,7 @@ async function openSheet(url, sniffed = [], wc = null) {
       $('#swTrim').onclick = () => { trim = !trim; draw(); };
       $('#shClose').onclick = closeSheet;
       $('#shGo').onclick = () => {
-        S.add({ url: p.url, title: p.title, site: true, format: pick.format, audioOnly: pick.audioOnly, subs, trimFrom: trim ? $('#tFrom').value : null, trimTo: trim ? $('#tTo').value : null, label: pick.audioOnly ? 'MP3' : pick.label, total: pick.size });
-        done(1);
+        addDownloads({ url: p.url, title: p.title, site: true, format: pick.format, audioOnly: pick.audioOnly, subs, trimFrom: trim ? $('#tFrom').value : null, trimTo: trim ? $('#tTo').value : null, label: pick.audioOnly ? 'MP3' : pick.label, total: pick.size }, done);
       };
     };
     draw(); return;
@@ -219,7 +216,7 @@ async function openSheet(url, sniffed = [], wc = null) {
       $('#shGo').onclick = () => {
         const fmt = q > 0 ? `bv*[height<=${q}]+ba/b[height<=${q}]/b` : 'bv*+ba/b', label = q === -1 ? 'MP3' : q === 0 ? 'Best' : q + 'p';
         const list = p.entries.filter(e => picked.has(e.url)).map(e => ({ url: e.url, title: e.title, site: true, format: fmt, audioOnly: q === -1, label }));
-        S.add(list); done(list.length);
+        addDownloads(list, done);
       };
     };
     draw(); return;
@@ -227,15 +224,43 @@ async function openSheet(url, sniffed = [], wc = null) {
     panel.innerHTML = head(sniffed.length ? 'Media on this page' : 'Nothing to save here', null, sniffed.length ? 'video' : 'file') + (sniffed.length ? `<div class="list">` + sniffed.map((f, n) => `<div class="setrow"><span class="grow clip">${esc(f.split('?')[0].split('/').pop())}</span><button class="ghost" data-s="${n}">Save</button></div>`).join('') + `</div>` : `<div class="mut">${esc(p.message)}</div>`)
       + `<button class="ghost" id="shOk">Close</button>`;
     panel.querySelectorAll('[data-s]').forEach(b => b.onclick = async () => { const f = sniffed[+b.dataset.s], title = f.split('?')[0].split('/').pop();
-      if (/\.m3u8(\?|$)/i.test(f)) S.add({ url: f, title, site: true, label: 'Video' }); // a stream playlist: the video engine joins its parts
+      if (/\.m3u8(\?|$)/i.test(f)) addDownloads({ url: f, title, site: true, label: 'Video' }, done); // a stream playlist: the video engine joins its parts
       else if (wc != null && await S.webDownload(wc, f)) { closeSheet(); return; }
-      else S.add({ url: f, title });
-      done(1); });
+      else addDownloads({ url: f, title }, done); });
     $('#shOk').onclick = closeSheet;
   }
   const c = $('#shClose'); if (c) c.onclick = closeSheet;
 }
-function closeSheet() { sheetRun++; $('#sheet').classList.add('hidden'); }
+let sheetClosed = null; // told once when the sheet goes away without an answer
+function closeSheet() { sheetRun++; $('#sheet').classList.add('hidden'); const f = sheetClosed; sheetClosed = null; if (f) f(); }
+function openPanel(html, onClose) {
+  if (sheetClosed) closeSheet();
+  sheetRun++; sheetClosed = onClose || null;
+  $('#sheetPanel').innerHTML = html; $('#sheet').classList.remove('hidden');
+  const c = $('#shClose'); if (c) c.onclick = closeSheet;
+}
+/** "You already have this file": answer(true) downloads it again, answer(false) keeps the one there is. */
+function askDuplicate(name, have, answer) {
+  const saved = have.state === 'saved';
+  const reply = again => { sheetClosed = null; closeSheet(); answer(again); };
+  openPanel(`<div class="row">${glyph(kindOf(have.name || name))}<div class="grow"><h2>${saved ? 'You already have this file' : 'This is already downloading'}</h2><span class="small clip">${esc(have.name || name)}</span></div><button class="ib" id="shClose" aria-label="Close">${ICON.x}</button></div>
+    <button class="btn" id="dupKeep">${saved ? 'Open the saved file' : 'Show downloads'}</button><button class="ghost" id="dupAgain">Download again</button>`, () => answer(false));
+  $('#dupKeep').onclick = () => { reply(false); if (saved) S.openFile(have.path); else go('home'); };
+  $('#dupAgain').onclick = () => reply(true);
+}
+/** Adds downloads, asking first about any that are already here. after(n) runs with the number added. */
+async function addDownloads(list, after = () => {}) {
+  list = [].concat(list);
+  const have = await S.duplicates(list), fresh = list.filter((_, n) => !have[n]), dup = list.length - fresh.length;
+  if (!dup) { S.add(list); after(list.length); return; }
+  if (list.length === 1) { closeSheet(); askDuplicate(list[0].title, have[0], again => { if (again) { S.add(list); after(1); } }); return; }
+  const reply = l => { sheetClosed = null; closeSheet(); if (l.length) { S.add(l); after(l.length); } };
+  openPanel(`<div class="row"><h2 class="grow">${dup} of ${list.length} are already here</h2><button class="ib" id="shClose" aria-label="Close">${ICON.x}</button></div>
+    <div class="mut">They are saved or downloading now.</div>
+    <button class="btn" id="dupSkip">${fresh.length ? `Download the other ${fresh.length}` : 'Skip them'}</button><button class="ghost" id="dupAll">Download all ${list.length}</button>`);
+  $('#dupSkip').onclick = () => reply(fresh);
+  $('#dupAll').onclick = () => reply(list);
+}
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
@@ -265,7 +290,7 @@ const Tabs = {
       wv.setAttribute('allowpopups', ''); // lets the main process see new-window links; it still blocks real pop-ups
       wv.setAttribute('src', url);
       wv.addEventListener('dom-ready', () => { t.wc = wv.getWebContentsId(); if (st.prefs.adBlock) wv.insertCSS(window.ADCSS || ''); });
-      wv.addEventListener('did-navigate', e => { if (e.url !== t.url) t.found = []; t.url = e.url; if (t.id === Tabs.cur) $('#addr').value = e.url; drawBrowser(); });
+      wv.addEventListener('did-navigate', e => { if (e.url !== t.url) { t.found = []; t.popup = null; t.blocked = 0; } t.url = e.url; if (t.id === Tabs.cur) $('#addr').value = e.url; drawBrowser(); });
       wv.addEventListener('did-navigate-in-page', e => { if (e.isMainFrame) { t.url = e.url; if (t.id === Tabs.cur) $('#addr').value = e.url; } });
       wv.addEventListener('page-title-updated', e => { t.title = e.title; drawTabs(); drawSaveBar(); });
       t.wv = wv;
@@ -324,10 +349,7 @@ $('#bReload').onclick = () => { const t = Tabs.get(); t && t.wv && t.url && t.wv
 $('#bPrivate').onclick = () => Tabs.add(true);
 $('#vpnChip').onclick = () => go('vpn');
 $('#saveBtn').onclick = () => { const t = Tabs.get(); if (t && t.url) { let wc = t.wc; try { wc = t.wv.getWebContentsId(); } catch {} openSheet(t.url, t.found.slice(), wc); } };
-let pendingPopup = null;
-$('#popupOpen').onclick = () => { if (pendingPopup) Tabs.add(pendingPopup.priv, pendingPopup.url); pendingPopup = null; $('#popupBar').classList.add('hidden'); };
-$('#popupClose').onclick = () => { pendingPopup = null; $('#popupBar').classList.add('hidden'); };
-S.on('web-blocked', d => { const t = Tabs.byWc(d.wc); if (t) { t.blocked++; if (t.id === Tabs.cur) drawSaveBar(); } });
+S.on('web-blocked', d => { const t = Tabs.byWc(d.wc); if (t) { t.blocked++; if (d.popup) t.popup = d.popup; if (t.id === Tabs.cur) drawSaveBar(); } });
 S.on('web-media', d => { const t = Tabs.byWc(d.wc); if (t && !t.found.includes(d.url)) { t.found.push(d.url); if (t.found.length > 20) t.found.shift(); if (t.id === Tabs.cur) drawSaveBar(); } });
 S.on('web-download', d => {
   toast(`Downloading ${d.name}`);
@@ -336,9 +358,20 @@ S.on('web-download', d => {
   if (t && Tabs.list.length > 1) Tabs.close(t.id);
 });
 S.on('web-open-tab', d => { const t = Tabs.byWc(d.wc); Tabs.add(t ? t.priv : false, d.url); });
-S.on('web-popup', d => { const t = Tabs.byWc(d.wc); if (t) t.blocked++; pendingPopup = { url: d.url, priv: t ? t.priv : false }; let h = d.url; try { h = new URL(d.url).host; } catch {} $('#popupText').textContent = 'Pop-up blocked: ' + h; $('#popupBar').classList.remove('hidden'); drawSaveBar(); });
+S.on('web-duplicate', d => {
+  const t = d.blank && d.wc != null && Tabs.byWc(d.wc);
+  if (t && Tabs.list.length > 1) Tabs.close(t.id);
+  askDuplicate(d.name, d.have, again => S.duplicateAnswer(d.ask, again));
+});
+$('#blockedChip').onclick = () => {
+  const t = Tabs.get(); if (!t) return;
+  openPanel(`<div class="row"><h2 class="grow">${t.blocked} blocked on this page</h2><button class="ib" id="shClose" aria-label="Close">${ICON.x}</button></div>
+    <div class="mut">${t.popup ? `The last pop-up went to <b>${esc(new URL(t.popup).host || t.popup)}</b>. Open it only if you trust it.` : 'Ads and trackers only. No pop-ups.'}</div>
+    ${t.popup ? '<button class="ghost" id="popOpen">Open it in this tab</button>' : ''}`);
+  if (t.popup) $('#popOpen').onclick = () => { const u = t.popup; closeSheet(); Tabs.open(t, u); };
+};
 document.addEventListener('keydown', e => {
-  if (!e.metaKey) return;
+  if (!(S.platform === 'darwin' ? e.metaKey : e.ctrlKey)) return;
   if (e.key === 't' && !e.shiftKey) { go('browser'); Tabs.add(false); e.preventDefault(); }
   if ((e.key === 'n' || e.key === 'N') && e.shiftKey) { go('browser'); Tabs.add(true); e.preventDefault(); }
   if (e.key === 'w' && st.page === 'browser' && Tabs.cur) { Tabs.close(Tabs.cur); e.preventDefault(); }
@@ -402,7 +435,7 @@ function renderSettings() {
     <div class="settings">
       <div class="g2 pad"><h2>Speed</h2>${step('maxFiles', 'Files at the same time', 1, 10)}${step('connections', 'Connections per file', 1, 32)}${step('speedLimitMB', 'Speed limit', 0, 100, v => v ? v + ' MB/s' : 'Off')}${tog('autoPaste', 'Auto-paste copied links')}</div>
       <div class="g2 pad stack"><h2>Quality</h2><div class="mut">Usual video quality</div>${pills('quality', [[0, 'Best'], [2160, '4K'], [1080, '1080p'], [720, '720p'], [480, '480p']])}<div class="mut">Subtitle language</div>${pills('subsLang', [['en', 'English'], ['ta', 'தமிழ்'], ['hi', 'हिन्दी']])}</div>
-      <div class="g2 pad"><h2>Browser and privacy</h2>${tog('adBlock', 'Block ads and trackers')}${tog('popupBlock', 'Block pop-ups', 'Pop-ups to other sites are stopped. You can still open them.')}${tog('vpnAuto', 'Connect VPN when SaSri opens')}</div>
+      <div class="g2 pad"><h2>Browser and privacy</h2>${tog('adBlock', 'Block ads and trackers')}${tog('popupBlock', 'Block pop-ups', 'Pages can’t open new tabs or windows. Links you click open in the same tab.')}${tog('vpnAuto', 'Connect VPN when SaSri opens')}</div>
       <div class="g2 pad stack"><h2>Saving</h2><div class="mut" style="word-break:break-all">${esc(p.folder)}</div><div class="row"><button class="ghost" id="chooseFolder">Choose folder…</button><button class="ghost" id="openFolder2">Open</button></div><div class="small">SaSri Flow Downloader ${esc(st.version || '')}. Download only what you own or have permission to save.</div></div>
     </div></div>`;
   const pg = $('#page-settings');

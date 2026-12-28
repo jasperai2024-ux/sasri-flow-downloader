@@ -98,8 +98,7 @@ fun SaveSheet(url: String, onClose: () -> Unit) {
                     }
                     Spacer(Modifier.height(16.dp))
                     GradButton("Download${if (p.head.size > 0) " · " + fmtSize(p.head.size) else ""}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download) {
-                        Downloads.add(Item(url = p.url, title = p.head.fileName, fileName = p.head.fileName, mime = p.head.mime, total = p.head.size, label = fmtSize(p.head.size), session = web?.first, referer = web?.second))
-                        added(1)
+                        addDownloads(listOf(Item(url = p.url, title = p.head.fileName, fileName = p.head.fileName, mime = p.head.mime, total = p.head.size, label = fmtSize(p.head.size), session = web?.first, referer = web?.second))) { added(1) }
                     }
                 }
                 is Probe.Video -> VideoPart(p) { added(1) }
@@ -115,7 +114,7 @@ fun SaveSheet(url: String, onClose: () -> Unit) {
                                 Text(f.substringBefore('?').substringAfterLast('/'), style = Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 GhostButton("Save") { // An .m3u8 is only a list of pieces: the video engine has to join them.
                                     val stream = f.substringBefore('?').endsWith(".m3u8", true)
-                                    Downloads.add(Item(url = f, title = f.substringBefore('?').substringAfterLast('/'), site = stream, session = web?.first, referer = web?.second)); added(1) }
+                                    addDownloads(listOf(Item(url = f, title = f.substringBefore('?').substringAfterLast('/'), site = stream, session = web?.first, referer = web?.second))) { added(1) } }
                             }
                         }
                     }
@@ -215,9 +214,8 @@ private fun VideoPart(p: Probe.Video, done: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         GradButton("Download${if (pick.size > 0 && !trim) " · ≈ " + fmtSize(pick.size) else ""}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download) {
-            Downloads.add(Item(url = p.url, title = p.title, site = true, format = pick.format, audioOnly = pick.audioOnly, subs = subs,
-                trimFrom = if (trim) from else null, trimTo = if (trim) to else null, label = pick.label.substringBefore(" ·").let { if (pick.audioOnly) "MP3" else it }, total = pick.size))
-            done()
+            addDownloads(listOf(Item(url = p.url, title = p.title, site = true, format = pick.format, audioOnly = pick.audioOnly, subs = subs,
+                trimFrom = if (trim) from else null, trimTo = if (trim) to else null, label = pick.label.substringBefore(" ·").let { if (pick.audioOnly) "MP3" else it }, total = pick.size))) { done() }
         }
     }
 }
@@ -259,10 +257,9 @@ private fun PlaylistPart(p: Probe.Playlist, done: (Int) -> Unit) {
     GradButton("Download $n ${if (n == 1) "video" else "videos"}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, enabled = n > 0) {
         val fmt = if (q > 0) "bv*[height<=$q]+ba/b[height<=$q]/b" else "bv*+ba/b"
         val label = when (q) { -1 -> "MP3"; 0 -> "Best"; else -> "${q}p" }
-        var added = 0
-        p.entries.forEachIndexed { i, e ->
-            if (picked[i]) { Downloads.add(Item(url = e.url, title = e.title, site = true, format = fmt, audioOnly = q == -1, label = label, createdAt = System.currentTimeMillis() + i)); added++ }
-        }
-        done(added)
+        val now = System.currentTimeMillis()
+        addDownloads(p.entries.mapIndexedNotNull { i, e ->
+            if (picked[i]) Item(url = e.url, title = e.title, site = true, format = fmt, audioOnly = q == -1, label = label, createdAt = now + i) else null
+        }) { done(it) }
     }
 }

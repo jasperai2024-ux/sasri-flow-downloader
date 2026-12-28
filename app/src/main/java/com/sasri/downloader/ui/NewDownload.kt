@@ -67,12 +67,20 @@ import java.util.UUID
 
 /** Adding torrents from a magnet link or a .torrent file. */
 object TorrentAdd {
-    fun magnet(m: String): Boolean {
-        if (!m.trim().startsWith("magnet:?")) return false
+    fun item(m: String): Item? {
+        if (!m.trim().startsWith("magnet:?")) return null
         val name = Regex("[?&]dn=([^&]+)").find(m)?.groupValues?.get(1)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
-        Downloads.add(Item(url = m.trim(), title = name ?: "Torrent", torrent = true, label = "Torrent"))
+        return Item(url = m.trim(), title = name ?: "Torrent", torrent = true, label = "Torrent")
+    }
+
+    /** False when this isn't a magnet link. Says so on screen when the torrent is added. */
+    fun magnet(m: String): Boolean {
+        val it = item(m) ?: return false
+        addDownloads(listOf(it)) { say() }
         return true
     }
+
+    private fun say() = Toast.makeText(com.sasri.downloader.App.instance, "Torrent added to downloads", Toast.LENGTH_SHORT).show()
 
     fun file(ctx: Context, uri: Uri): Boolean = runCatching {
         var name = "Torrent"
@@ -81,6 +89,7 @@ object TorrentAdd {
         val dest = File(dir, UUID.randomUUID().toString() + ".torrent")
         ctx.contentResolver.openInputStream(uri)!!.use { inp -> dest.outputStream().use { inp.copyTo(it) } }
         Downloads.add(Item(url = dest.absolutePath, title = name.removeSuffix(".torrent"), torrent = true, label = "Torrent"))
+        say()
         true
     }.getOrDefault(false)
 }
@@ -96,15 +105,14 @@ fun NewDownloadCard() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            if (TorrentAdd.file(ctx, uri)) Toast.makeText(ctx, "Torrent added to downloads", Toast.LENGTH_SHORT).show()
-            else Toast.makeText(ctx, "That file couldn't be opened as a torrent", Toast.LENGTH_SHORT).show()
+            if (!TorrentAdd.file(ctx, uri)) Toast.makeText(ctx, "That file couldn't be opened as a torrent", Toast.LENGTH_SHORT).show()
         }
     }
 
     fun go() {
         val u = link.trim()
         if (u.isEmpty()) return
-        if (u.startsWith("magnet:")) { TorrentAdd.magnet(u); Ui.linkField.value = ""; Toast.makeText(ctx, "Torrent added to downloads", Toast.LENGTH_SHORT).show(); return }
+        if (u.startsWith("magnet:")) { TorrentAdd.magnet(u); Ui.linkField.value = ""; return }
         Ui.sheetUrl.value = if (u.startsWith("http")) u else "https://$u"
     }
 
@@ -134,7 +142,7 @@ fun NewDownloadCard() {
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GradButton("Download", Modifier.weight(1f), icon = Icons.Outlined.Download, enabled = magnet.trim().startsWith("magnet:")) {
-                        if (TorrentAdd.magnet(magnet)) { magnet = ""; Toast.makeText(ctx, "Torrent added to downloads", Toast.LENGTH_SHORT).show() }
+                        if (TorrentAdd.magnet(magnet)) magnet = ""
                     }
                     Row(Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, C.Cyan, RoundedCornerShape(16.dp))
                         .clickable { picker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) },
@@ -154,12 +162,8 @@ fun NewDownloadCard() {
                 val links = Regex("(https?://\\S+|magnet:\\?\\S+)").findAll(many).map { it.value }.distinct().toList()
                 Spacer(Modifier.height(16.dp))
                 GradButton(if (links.isEmpty()) "Download" else "Download ${links.size} link${if (links.size == 1) "" else "s"}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, enabled = links.isNotEmpty()) {
-                    links.forEachIndexed { i, l ->
-                        if (l.startsWith("magnet:")) TorrentAdd.magnet(l)
-                        else Downloads.add(Item(url = l, title = l, auto = true, createdAt = System.currentTimeMillis() + i))
-                    }
-                    many = ""
-                    Toast.makeText(ctx, "${links.size} added to downloads", Toast.LENGTH_SHORT).show()
+                    val now = System.currentTimeMillis()
+                    addDownloads(links.mapIndexed { i, l -> TorrentAdd.item(l) ?: Item(url = l, title = l, auto = true, createdAt = now + i) }) { n -> many = ""; toastAdded(ctx, n) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("Each link is checked when it starts: files download directly, video pages use your usual quality.", style = Small)

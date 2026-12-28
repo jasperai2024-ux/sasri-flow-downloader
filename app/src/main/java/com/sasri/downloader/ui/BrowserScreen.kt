@@ -1,5 +1,9 @@
 package com.sasri.downloader.ui
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import com.sasri.downloader.App
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -97,6 +101,9 @@ import java.net.URLEncoder
 
 private val MEDIA = Regex("\\.(mp4|webm|m4v|mov|m3u8|mp3|m4a)(\\?|$)", RegexOption.IGNORE_CASE)
 
+/** Never accepted from a pop-up, only from a link the person tapped. */
+private val PROGRAM = Regex("\\.(apk|apks|xapk|exe|msi|dmg|pkg|bat|cmd|scr|jar|js|sh)$", RegexOption.IGNORE_CASE)
+
 private val FILE = Regex("\\.(zip|rar|7z|apk|pdf|epub|docx?|xlsx?|pptx?|iso|exe|dmg|mp3|m4a|flac|wav|mp4|mkv|webm|mov|torrent)$", RegexOption.IGNORE_CASE)
 
 /** One browser tab. Private tabs keep no cookies, cache or history after they close. */
@@ -105,6 +112,8 @@ class WebTab(val id: Int, val incognito: Boolean, val view: WebView) {
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(100)
     var blocked by mutableIntStateOf(0)
+    var popup by mutableStateOf<String?>(null) // the last pop-up stopped on this page
+    var poppedAt = 0L // when the page last tried to open a window
     var loaded = false // true once a real page has been shown
     val found = mutableStateListOf<String>()
     /** Whose sign-in downloads from this tab use. */
@@ -114,7 +123,6 @@ class WebTab(val id: Int, val incognito: Boolean, val view: WebView) {
 object Web {
     val tabs = mutableStateListOf<WebTab>()
     var current by mutableIntStateOf(-1)
-    var popup by mutableStateOf<String?>(null) // a pop-up we stopped, offered as "Open anyway"
     private var nextId = 1
 
     fun tab(): WebTab? = tabs.firstOrNull { it.id == current }
@@ -162,7 +170,7 @@ object Web {
      * WebView never downloads by itself: without this, tapping a file does nothing at all.
      * Works out what was tapped and asks before saving it.
      */
-    private fun offerFile(view: WebView, t: WebTab, url: String, disposition: String?, mime: String?, size: Long) {
+    private fun offerFile(view: WebView, t: WebTab, url: String, disposition: String?, mime: String?, size: Long, known: String? = null) {
         val type = (mime ?: "").substringBefore(';').trim()
         val page = view.url?.takeIf { it.startsWith("http") }
         when {
@@ -177,10 +185,45 @@ object Web {
                 Ui.webFile.value = WebFile(name, type, -1) { PageFiles.saveData(url, name, type) }
             }
             url.startsWith("http") -> {
-                val name = Http.fileName(disposition, url, type)
+                val name = known ?: Http.fileName(disposition, url, type)
                 Ui.webFile.value = WebFile(name, type, size) {
-                    Downloads.add(Item(url = url, title = name, fileName = name, mime = type.ifBlank { null }, total = size.coerceAtLeast(0),
-                        session = t.session, referer = page, label = "Browser"))
+                    addDownloads(listOf(Item(url = url, title = name, fileName = name, mime = type.ifBlank { null }, total = size.coerceAtLeast(0),
+                        session = t.session, referer = page, label = "Browser"))) { toastAdded(view.context, it) }
+                }
+            }
+        }
+    }
+
+    private fun block(t: WebTab?, url: String) { t?.let { it.blocked++; it.popup = url; it.poppedAt = System.currentTimeMillis() } }
+
+    /** What was tapped just now: the link's address, "" for anything else, null when nothing was tapped. */
+    private fun lastTap(view: WebView, then: (String?) -> Unit) =
+        view.evaluateJavascript("(function(){var c=window.__sasriClick;return c&&Date.now()-c.t<4000?c.h:null})()") { r ->
+            then(runCatching { org.json.JSONArray("[$r]").opt(0) as? String }.getOrNull())
+        }
+
+    /**
+     * Pages never open tabs by themselves.
+     * A link the person tapped opens in the same tab. A script opening a file offers the download.
+     * Anything else is a pop-up ad: stopped and counted, nothing appears.
+     */
+    private fun wantsWindow(view: WebView, t: WebTab, url: String, gesture: Boolean) {
+        val uri = Uri.parse(url)
+        if (!Prefs.popupBlock) { newTab(view.context, t.incognito, url); return }
+        if (AdBlock.isAdHost(uri.host) || !gesture) { block(t, url); return }
+        if (url.startsWith("blob:")) { offerFile(view, t, url, null, null, -1); return }
+        lastTap(view) { tapped ->
+            val file = FILE.containsMatchIn(uri.path ?: "")
+            when {
+                tapped == url -> if (file) offerFile(view, t, url, null, null, -1) else view.loadUrl(url, mapOf("Referer" to (view.url ?: "")))
+                tapped == null -> block(t, url)
+                // Download buttons open windows too, so look whether this one is a file.
+                else -> App.appScope.launch {
+                    val h = withContext(Dispatchers.IO) { runCatching { Http.head(url) }.getOrNull() }
+                    withContext(Dispatchers.Main) {
+                        if (tabs.none { it === t }) return@withContext
+                        if (h != null && !h.isPage && !PROGRAM.containsMatchIn(h.fileName)) offerFile(view, t, url, null, h.mime, h.size, h.fileName) else block(t, url)
+                    }
                 }
             }
         }
@@ -235,20 +278,29 @@ object Web {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val s = request.url.scheme ?: ""
                 if (s == "magnet" && request.hasGesture()) {
-                    if (TorrentAdd.magnet(request.url.toString())) Toast.makeText(view.context, "Torrent added to downloads", Toast.LENGTH_SHORT).show()
+                    TorrentAdd.magnet(request.url.toString())
                     return true
                 }
                 if (s == "blob") return false
                 if (s != "http" && s != "https") return true // no jumps to other apps or app stores
                 if (Prefs.adBlock && request.isForMainFrame && AdBlock.isAdHost(request.url.host)) { tab()?.let { it.blocked++ }; return true }
+                // Some ads open the real page in a pop-up and swap this tab for the ad: stop that jump unless it is the link that was tapped.
+                val t = tab()
+                if (Prefs.popupBlock && request.isForMainFrame && t != null && System.currentTimeMillis() - t.poppedAt < 2000 &&
+                    AdBlock.site(request.url.host) != AdBlock.site(Uri.parse(view.url ?: "").host)) {
+                    val u = request.url.toString()
+                    lastTap(view) { if (it == u) view.loadUrl(u) else block(t, u) }
+                    return true
+                }
                 return false
             }
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                tab()?.let { t -> if (url != t.url) t.found.clear(); t.url = url }
+                tab()?.let { t -> if (url != t.url) { t.found.clear(); t.blocked = 0; t.popup = null }; t.url = url }
             }
             override fun onPageCommitVisible(view: WebView, url: String) { if (url != "about:blank") tab()?.loaded = true }
             override fun onPageFinished(view: WebView, url: String) {
                 tab()?.let { it.url = url; it.title = view.title ?: "" }
+                if (Prefs.popupBlock) view.evaluateJavascript(AdBlock.SCRIPT, null) // for older WebViews that can't run it earlier
                 if (Prefs.adBlock) view.evaluateJavascript(
                     "(function(){try{var s=document.createElement('style');s.textContent=\"${AdBlock.CSS}\";document.head.appendChild(s);}catch(e){}})()", null)
             }
@@ -260,21 +312,12 @@ object Web {
                 // Load the pop-up into a hidden view just long enough to see where it goes.
                 val probe = WebView(view.context)
                 var handled = false
+                tab()?.poppedAt = System.currentTimeMillis()
                 probe.webViewClient = object : WebViewClient() {
                     fun decide(url: String) {
                         if (handled) return
                         handled = true
-                        val host = Uri.parse(url).host
-                        val file = url.startsWith("blob:") || FILE.containsMatchIn(Uri.parse(url).path ?: "")
-                        val sameSite = AdBlock.site(host) == AdBlock.site(Uri.parse(view.url ?: "").host)
-                        when {
-                            !Prefs.popupBlock -> newTab(view.context, incognito, url)
-                            AdBlock.isAdHost(host) || !isUserGesture -> tab()?.let { it.blocked++ }
-                            // A new window that is really a file: offer the download, don't treat it as a pop-up.
-                            file -> tab()?.let { offerFile(view, it, url, null, null, -1) }
-                            sameSite -> newTab(view.context, incognito, url)
-                            else -> { popup = url; tab()?.let { it.blocked++ } }
-                        }
+                        tab()?.let { wantsWindow(view, it, url, isUserGesture) }
                         probe.post { probe.stopLoading(); probe.destroy() }
                     }
                     override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { decide(r.url.toString()); return true }
@@ -330,19 +373,13 @@ fun BrowserScreen() {
                     DropdownMenuItem({ Text("New tab") }, { menu = false; Web.newTab(ctx, false) })
                     DropdownMenuItem({ Text("New incognito tab") }, { menu = false; Web.newTab(ctx, true) })
                     if (t.url != null) DropdownMenuItem({ Text("Reload") }, { menu = false; t.view.reload() })
+                    t.popup?.let { p -> DropdownMenuItem({ Text("Open blocked: ${Uri.parse(p).host ?: "pop-up"}") }, { menu = false; Web.open(t, p) }) }
                     DropdownMenuItem({ Text("Close tab") }, { menu = false; Web.close(ctx, t.id) })
                     DropdownMenuItem({ Text(if (vpn == Vpn.State.ON) "VPN is on" else "Turn on VPN") }, { menu = false; Ui.tab.value = Tab.Vpn })
                 }
             }
         }
         if (t.url != null && t.progress < 100) LinearProgressIndicator(progress = { t.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = accent, trackColor = Color.Transparent)
-        Web.popup?.let { p ->
-            Row(Modifier.fillMaxWidth().background(Color(0xFF2B2716)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pop-up blocked: ${Uri.parse(p).host ?: p}", style = Small.copy(color = C.Soft), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text("Open", color = C.CyanText, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.clickable { Web.popup = null; Web.newTab(ctx, t.incognito, p) }.padding(8.dp))
-                Icon(Icons.Outlined.Close, "Dismiss", tint = C.Muted, modifier = Modifier.size(48.dp).clickable { Web.popup = null }.padding(12.dp))
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (t.url == null) StartPage(ctx, focus, t)
             else key(t.id) { AndroidView({ (t.view.parent as? ViewGroup)?.removeView(t.view); t.view }, Modifier.fillMaxSize()) }

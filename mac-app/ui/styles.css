@@ -149,7 +149,6 @@ body[data-os=win32] .hero .bar-top,body[data-os=win32] .tabs{padding-right:144px
 .toolbar{display:flex;align-items:center;gap:var(--s1);padding:var(--s1) var(--s2);background:rgba(214,245,242,.08)}.toolbar.priv{background:rgba(195,166,242,.16)}
 .addr{flex:1;display:flex;align-items:center;gap:var(--s1);height:40px;padding:0 var(--s2);border-radius:20px;background:var(--field);border:1px solid var(--edge)}
 .addr:focus-within{border-color:var(--hue)}.addr svg{width:16px;height:16px;color:var(--muted)}.addr input{flex:1;min-width:0;background:none;border:0;outline:0}
-.popbar{display:flex;align-items:center;gap:var(--s2);min-height:48px;padding:0 var(--s2) 0 var(--s3);background:rgba(243,190,90,.14)}
 .views{flex:1;position:relative;min-height:0}.views webview{position:absolute;inset:0;width:100%;height:100%;background:#fff}
 .start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s4);padding:var(--s4);text-align:center}
 .start .addr{flex:none;width:min(640px,90%);height:56px;border-radius:28px;padding:0 var(--s3);font:400 var(--t-lead) var(--font)}

@@ -61,6 +61,7 @@ import com.sasri.downloader.engine.Prefs
 import com.sasri.downloader.ui.Backdrop
 import com.sasri.downloader.ui.BrowserScreen
 import com.sasri.downloader.ui.C
+import com.sasri.downloader.ui.DuplicateSheet
 import com.sasri.downloader.ui.HomeScreen
 import com.sasri.downloader.ui.LibraryScreen
 import com.sasri.downloader.ui.SaSriTheme
@@ -81,6 +82,7 @@ object Ui {
     val browserUrl = MutableStateFlow<String?>(null)   // open a page in the browser
     val sheetWeb = MutableStateFlow<Pair<String, String?>?>(null) // tab sign-in and page address, when the sheet is for a browser page
     val webFile = MutableStateFlow<com.sasri.downloader.ui.WebFile?>(null) // a file tapped in the browser
+    val duplicate = MutableStateFlow<com.sasri.downloader.ui.DuplicateAsk?>(null) // "You already have this file"
     val sniffed = MutableStateFlow<List<String>>(emptyList())
 }
 
@@ -99,7 +101,7 @@ class MainActivity : ComponentActivity() {
         if (i?.action == Intent.ACTION_VIEW) {
             val d = i.data ?: return
             val ok = if (d.scheme == "magnet") com.sasri.downloader.ui.TorrentAdd.magnet(d.toString()) else com.sasri.downloader.ui.TorrentAdd.file(this, d)
-            if (ok) { Ui.tab.value = Tab.Home; android.widget.Toast.makeText(this, "Torrent added to downloads", android.widget.Toast.LENGTH_SHORT).show() }
+            if (ok) Ui.tab.value = Tab.Home
             return
         }
         if (i?.action == Intent.ACTION_SEND) {
@@ -128,6 +130,7 @@ fun Root() {
     var sheet by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { Ui.sheetUrl.collect { sheet = it } }
     val webFile by Ui.webFile.collectAsState()
+    val duplicate by Ui.duplicate.collectAsState()
 
     BackHandler(enabled = tab != Tab.Home && tab != Tab.Browser) { Ui.tab.value = Tab.Home }
 
@@ -153,6 +156,7 @@ fun Root() {
         }
         sheet?.let { url -> SaveSheet(url) { Ui.sheetUrl.value = null; Ui.sheetWeb.value = null } }
         webFile?.let { f -> WebFileSheet(f) { Ui.webFile.value = null } }
+        duplicate?.let { d -> DuplicateSheet(d) { Ui.duplicate.value = null } }
         AnimatedVisibility(splash, exit = fadeOut(tween(350))) { Splash { splash = false } }
     }
 }

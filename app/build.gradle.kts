@@ -9,12 +9,13 @@ android {
     defaultConfig {
         applicationId = "com.sasri.downloader"
         minSdk = 26; targetSdk = 35
-        versionCode = 202; versionName = "2.0.2"
+        versionCode = 203; versionName = "2.0.3"
         // -PsideBySide installs as its own app next to an existing SaSri Flow, so nothing is replaced.
         val side = project.hasProperty("sideBySide")
         if (side) applicationIdSuffix = ".v202"
-        manifestPlaceholders["appLabel"] = if (side) "SaSri Flow 2.0.2" else "SaSri Flow"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        manifestPlaceholders["appLabel"] = if (side) "SaSri Flow 2.0.3" else "SaSri Flow"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + (if (project.hasProperty("emulator")) listOf("x86_64") else emptyList()) }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         create("release") {
@@ -36,7 +37,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
     val ytdl = "0.17.4"
@@ -58,4 +59,9 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j:$lt")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:$lt")
     implementation("org.libtorrent4j:libtorrent4j-android-arm:$lt")
+    if (project.hasProperty("emulator")) implementation("org.libtorrent4j:libtorrent4j-android-x86_64:$lt")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

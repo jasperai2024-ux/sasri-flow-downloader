@@ -133,7 +133,7 @@ fun SettingsScreen() {
         Section("Browser") {
             Toggle("Block ads and trackers", Prefs.adBlock) { Prefs.adBlock = it }
             HorizontalDivider(color = Color(0x12FFFFFF))
-            Toggle("Block pop-ups", Prefs.popupBlock, "Pop-ups to other sites are stopped; you can still open them") { Prefs.popupBlock = it }
+            Toggle("Block pop-ups", Prefs.popupBlock, "Pages can't open new tabs. Links you tap open in the same tab") { Prefs.popupBlock = it }
             HorizontalDivider(color = Color(0x12FFFFFF))
             Toggle("Connect VPN when SaSri opens", Prefs.vpnAuto) { Prefs.vpnAuto = it }
             HorizontalDivider(color = Color(0x12FFFFFF))
@@ -144,7 +144,7 @@ fun SettingsScreen() {
             }
         }
         Section("About") {
-            Text("SaSri Flow Downloader 2.0.1", style = Body)
+            Text("SaSri Flow Downloader ${com.sasri.downloader.BuildConfig.VERSION_NAME}", style = Body)
             Text("Search engine: Google", style = Small)
             Text("Files are saved in Downloads › SaSri.", style = Small)
             Spacer(Modifier.height(8.dp))

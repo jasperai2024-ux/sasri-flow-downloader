@@ -1,7 +1,7 @@
 {
   "name": "sasri-flow-downloader",
   "productName": "SaSri Flow Downloader",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Download links, videos, playlists and torrents. Browse privately.",
   "main": "main.js",
   "author": "SaSri",
@@ -12,6 +12,9 @@
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",
-    "electron": "^33.2.1"
+    "electron": "45.8.2"
+  },
+  "scripts": {
+    "test": "node test/tools.test.js && electron test/app.test.js"
   }
 }

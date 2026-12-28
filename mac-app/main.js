@@ -5,6 +5,10 @@ const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const engine = require('./engine');
 const adblock = require('./adblock');
+const tools = require('./tools');
+
+const { dataFolder } = require('./package.json');
+if (dataFolder) app.setPath('userData', path.join(app.getPath('appData'), dataFolder));
 
 let win = null;
 let psb = null;
@@ -43,6 +47,7 @@ function setupSession(s) {
   if (sessions.has(s)) return;
   sessions.add(s);
   s.setUserAgent(engine.UA);
+  s.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'page-preload.js') });
   s.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (d, cb) => {
     const p = engine.getPrefs();
     if (p.adBlock && d.resourceType !== 'mainFrame' && adblock.isAdUrl(d.url)) {
@@ -65,10 +70,28 @@ function captureDownload(s, item, wc) {
   const reuse = retries.get(url); retries.delete(url);
   const name = engine.cleanName(item.getFilename());
   const page = (() => { try { return wc && !wc.isDestroyed() ? wc.getURL() : ''; } catch { return ''; } })();
-  const { id, tmp } = engine.webStart({ url, title: name, fileName: name, total: item.getTotalBytes(), label: 'Browser', priv: isPrivate(s), referrer: page || null },
-    { pause: () => item.pause(), resume: () => item.resume(), cancel: () => { try { item.cancel(); } catch {} } }, reuse);
+  const { key, tmp } = engine.webTemp();
   item.setSavePath(tmp); // must happen before this handler returns, or a save dialog opens
   const wcId = wc && !wc.isDestroyed() ? wc.id : null;
+  const info = { url, title: name, fileName: name, total: item.getTotalBytes(), label: 'Browser', web: true, priv: isPrivate(s), referrer: page || null };
+  const have = reuse ? null : engine.duplicateOf(info);
+  if (!have) return trackDownload(item, info, tmp, key, reuse, wcId, page);
+  // Already downloaded: hold it until the person decides.
+  item.pause();
+  let ended = null; item.once('done', (_ev, state) => { ended = state; });
+  const ask = require('crypto').randomUUID();
+  asking.set(ask, again => {
+    if (!again) { try { item.cancel(); } catch {} fs.rm(path.dirname(tmp), { recursive: true, force: true }, () => {}); return; }
+    trackDownload(item, info, tmp, key, null, wcId, page, ended);
+    if (!ended) item.resume();
+  });
+  send('web-duplicate', { ask, wc: wcId, name, have, blank: !page || page === 'about:blank' });
+}
+const asking = new Map();
+ipcMain.handle('web-duplicate-answer', (_e, ask, again) => { const f = asking.get(ask); asking.delete(ask); if (f) f(!!again); });
+function trackDownload(item, info, tmp, key, reuse, wcId, page, ended) {
+  const name = info.fileName;
+  const id = engine.webStart(info, { pause: () => item.pause(), resume: () => item.resume(), cancel: () => { try { item.cancel(); } catch {} } }, key, reuse);
   send('web-download', { wc: wcId, id, name, blank: !page || page === 'about:blank' });
   let last = 0, lastT = Date.now(), avg = 0;
   item.on('updated', (_ev, state) => {
@@ -79,12 +102,13 @@ function captureDownload(s, item, wc) {
     avg = avg ? avg * 0.7 + inst * 0.3 : inst; last = got; lastT = now;
     engine.webProgress(id, got, item.getTotalBytes(), Math.round(avg));
   });
-  item.once('done', (_ev, state) => {
+  const done = state => {
     if (state === 'completed') {
       if (reuse && /html/.test(item.getMimeType()) && !/\.html?$/i.test(name)) return engine.webFail(id, 'This link has expired. Open the page and click download again.');
       engine.webDone(id, tmp);
     } else if (state !== 'cancelled') engine.webFail(id, "The site stopped this download. Open the page and click download again.");
-  });
+  };
+  if (ended) done(ended); else item.once('done', (_ev, state) => done(state));
 }
 engine.onWebRetry(it => {
   if (it.priv || !/^https?:/.test(it.url)) return engine.webFail(it.id, 'Open the page and click download again.');
@@ -101,30 +125,58 @@ function addMagnet(url) {
   send('web-download', { wc: null, name: title });
 }
 
+// ---------- links and pop-ups ----------
+const clicks = new Map(); // tab -> what the person last clicked: { href, form, t }
+const popped = new Map(); // tab -> when it last tried to open a pop-up
+ipcMain.on('page-click', (e, d) => { clicks.set(e.sender.id, { href: d && d.href ? String(d.href) : null, form: !!(d && d.form), t: Date.now() }); e.returnValue = 0; });
+const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
+const sameLink = (c, url) => !!c.href && Date.now() - c.t < 3000 && (c.href === url || (c.form && c.href.split('?')[0] === url.split('?')[0]));
+const PROGRAM = /\.(exe|msi|apk|dmg|pkg|bat|cmd|scr|com|vbs|js|jar|ps1|appx|deb|rpm|sh)$/i;
+function blockPopup(wc, url) { popped.set(wc.id, Date.now()); send('web-blocked', { wc: wc.id, popup: url }); }
+async function pageWantsWindow(wc, d) {
+  const url = d.url, c = clicks.get(wc.id);
+  const recent = !!c && Date.now() - c.t < 3000, chosen = recent && sameLink(c, url);
+  if (url.startsWith('magnet:')) { if (recent) addMagnet(url); return; }
+  if (!/^(https?|blob):/.test(url)) return;
+  if (!engine.getPrefs().popupBlock) { send('web-open-tab', { wc: wc.id, url }); return; }
+  if (adblock.isAdHost(hostOf(url))) return blockPopup(wc, url);
+  const referer = { headers: { Referer: wc.getURL() } };
+  if (chosen) {
+    if (isFileUrl(url)) wc.downloadURL(url, referer);
+    else if (d.disposition === 'background-tab') send('web-open-tab', { wc: wc.id, url });
+    else wc.loadURL(url, { httpReferrer: wc.getURL(), ...(d.postBody ? { postData: d.postBody.data, extraHeaders: 'Content-Type: ' + d.postBody.contentType } : {}) }).catch(() => {});
+    return;
+  }
+  // Opened by a script. Download buttons do this too, so look whether it is a file, but never accept a program this way.
+  if (!recent) return blockPopup(wc, url);
+  if (url.startsWith('blob:')) { wc.downloadURL(url); return; }
+  popped.set(wc.id, Date.now());
+  let name = decodeURIComponent((() => { try { return new URL(url).pathname; } catch { return ''; } })());
+  let file = isFileUrl(url);
+  if (!file) try { const h = await engine.head(url); file = !h.isPage; name = h.fileName || name; } catch {}
+  if (wc.isDestroyed()) return;
+  if (file && !PROGRAM.test(name)) wc.downloadURL(url, referer); else blockPopup(wc, url);
+}
+
 app.on('web-contents-created', (_e, wc) => {
   if (wc.getType() !== 'webview') return;
+  const id = wc.id;
   setupSession(wc.session);
-  // Pop-ups: never open on their own. Same-site links become a new tab; others are offered.
-  wc.setWindowOpenHandler(({ url }) => {
-    const p = engine.getPrefs();
-    let host = ''; try { host = new URL(url).host; } catch {}
-    const opener = (() => { try { return new URL(wc.getURL()).host; } catch { return ''; } })();
-    if (url.startsWith('magnet:')) { addMagnet(url); return { action: 'deny' }; }
-    if (!/^https?:/.test(url)) return { action: 'deny' };
-    // A new window that is really a file: download it instead of stopping it as a pop-up.
-    if (!adblock.isAdHost(host) && isFileUrl(url)) { wc.downloadURL(url, { headers: { Referer: wc.getURL() } }); return { action: 'deny' }; }
-    if (!p.popupBlock) send('web-open-tab', { wc: wc.id, url });
-    else if (adblock.isAdHost(host)) send('web-blocked', { wc: wc.id });
-    else if (adblock.site(host) === adblock.site(opener)) send('web-open-tab', { wc: wc.id, url });
-    else send('web-popup', { wc: wc.id, url });
-    return { action: 'deny' };
-  });
+  wc.once('destroyed', () => { clicks.delete(id); popped.delete(id); });
+  // Pages never open tabs or windows by themselves.
+  //   a link the person clicked       opens in the same tab (Ctrl, Cmd or middle click: a new tab)
+  //   a script opening a file         downloads it
+  //   anything else                   is a pop-up ad: stopped and counted, nothing appears
+  wc.setWindowOpenHandler(d => { pageWantsWindow(wc, d); return { action: 'deny' }; });
   const guard = (e, url, isMain) => {
     if (isMain === false) return;
     if (url.startsWith('magnet:')) { e.preventDefault(); addMagnet(url); return; }
     if (!/^(https?|about|blob|data):/.test(url)) { e.preventDefault(); return; }
     let host = ''; try { host = new URL(url).host; } catch {}
-    if (engine.getPrefs().adBlock && adblock.isAdHost(host)) { e.preventDefault(); send('web-blocked', { wc: wc.id }); }
+    if (engine.getPrefs().adBlock && adblock.isAdHost(host)) { e.preventDefault(); send('web-blocked', { wc: wc.id }); return; }
+    // Some ads open the real page in a pop-up and swap this tab for the ad: stop that jump too.
+    const pop = popped.get(wc.id), c = clicks.get(wc.id);
+    if (pop && Date.now() - pop < 2000 && adblock.site(host) !== adblock.site(hostOf(wc.getURL())) && !(c && sameLink(c, url))) { e.preventDefault(); blockPopup(wc, url); }
   };
   wc.on('will-navigate', (e, url) => guard(e, url, true));
   wc.on('will-redirect', (e, url, _inPlace, isMain) => guard(e, url, isMain));
@@ -138,27 +190,19 @@ const WIN = process.platform === 'win32';
 const torBin = () => path.join(torDir(), 'tor', WIN ? 'tor.exe' : 'tor');
 
 async function ensureTor() {
-  if (fs.existsSync(torBin())) return;
+  const stamp = path.join(torDir(), 'version');
+  try { if (fs.existsSync(torBin()) && fs.readFileSync(stamp, 'utf8') === tools.TOR_VERSION) return; } catch {}
   vpn.message = 'Downloading the VPN engine (first time only)…'; vpnEmit();
-  const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
-  const list = await (await fetch('https://dist.torproject.org/torbrowser/')).text();
-  const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); } return 0; };
-  const versions = [...new Set([...list.matchAll(/href="(\d+\.\d+(?:\.\d+)?)\/"/g)].map(m => m[1]))].sort(cmp);
-  let ok = false;
-  for (const v of versions.slice(0, 4)) {
-    const url = `https://dist.torproject.org/torbrowser/${v}/tor-expert-bundle-${WIN ? 'windows-x86_64' : 'macos-' + arch}-${v}.tar.gz`;
-    const res = await fetch(url);
-    if (!res.ok) continue;
-    fs.mkdirSync(torDir(), { recursive: true });
-    const tgz = path.join(torDir(), 'tor.tar.gz');
-    fs.writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
-    await new Promise((r, j) => execFile(WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar', ['-xzf', tgz, '-C', torDir()], e => e ? j(e) : r()));
-    fs.rmSync(tgz, { force: true });
-    if (!WIN) await new Promise(r => execFile('/usr/bin/xattr', ['-cr', torDir()], () => r()));
-    ok = fs.existsSync(torBin());
-    if (ok) { fs.chmodSync(torBin(), 0o755); break; }
-  }
-  if (!ok) throw new Error('Could not download the VPN engine');
+  const bundle = await tools.fetchTor(); // throws if the file isn't the published one
+  fs.rmSync(torDir(), { recursive: true, force: true });
+  fs.mkdirSync(torDir(), { recursive: true });
+  const tgz = path.join(torDir(), 'tor.tar.gz');
+  fs.writeFileSync(tgz, bundle);
+  await new Promise((r, j) => execFile(WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar', ['-xzf', tgz, '-C', torDir()], e => e ? j(e) : r()));
+  fs.rmSync(tgz, { force: true });
+  if (!fs.existsSync(torBin())) throw new Error('Could not set up the VPN engine');
+  fs.chmodSync(torBin(), 0o755);
+  fs.writeFileSync(stamp, tools.TOR_VERSION);
 }
 
 async function vpnStart() {
@@ -236,6 +280,7 @@ ipcMain.handle('web-download', (_e, wcId, url) => {
   wc.downloadURL(url, { headers: { Referer: wc.getURL() } });
   return true;
 });
+ipcMain.handle('duplicates', (_e, list) => list.map(p => engine.duplicateOf(p)));
 ipcMain.handle('add', (_e, list) => engine.add(list));
 ipcMain.handle('pause', (_e, id) => engine.pause(id));
 ipcMain.handle('resume', (_e, id) => engine.resume(id));

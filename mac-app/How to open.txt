@@ -1,0 +1,4 @@
+1. Drag SaSri Flow onto Applications.
+2. Open it from Applications. macOS will say it could not verify the app. Click Done.
+3. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
+You only do this once.

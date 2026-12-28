@@ -1,0 +1,108 @@
+# Runs the real apps on Linux, Mac, Windows and an Android emulator after every push,
+# and builds the Mac and Windows installers from the exact code that passed.
+name: Test SaSri Flow
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: macos-15, name: mac-arm64, platform: darwin, arch: arm64, label: Mac-AppleSilicon }
+          - { os: macos-15-intel, name: mac-x64, platform: darwin, arch: x64, label: Mac-Intel }
+          - { os: windows-latest, name: windows, platform: win32, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { working-directory: mac-app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund && node node_modules/electron/install.js
+      - name: Security checks on real downloads
+        run: node test/tools.test.js --install
+      - name: Downloads, duplicates and pop-ups
+        run: |
+          mkdir -p shots
+          if [ "$RUNNER_OS" = Linux ]; then
+            SASRI_SHOTS=shots xvfb-run -a -s "-screen 0 1440x920x24" npx electron --no-sandbox test/app.test.js
+          else SASRI_SHOTS=shots npx electron test/app.test.js; fi
+      - name: Build the app
+        if: matrix.platform
+        run: node pack.js ${{ matrix.platform }} ${{ matrix.arch }}
+      - name: Make the Mac disk image, install from it and open the app
+        if: runner.os == 'macOS'
+        run: |
+          V=$(node -p "require('./package.json').version"); N="SaSri Flow $V"; A="out/$N-darwin-${{ matrix.arch }}/$N.app"; mkdir -p dist dmg
+          codesign --force --deep -s - "$A" && codesign --verify --deep --strict --verbose=2 "$A"
+          /usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$A/Contents/Info.plist"
+          ditto "$A" "dmg/$N.app"; ln -s /Applications dmg/Applications; cp "How to open.txt" dmg/
+          D="dist/SaSri-Flow-$V-${{ matrix.label }}.dmg"
+          for i in 1 2 3; do hdiutil create -volname "$N" -srcfolder dmg -ov -format UDZO "$D" && break; sleep 10; done
+          hdiutil verify "$D"; hdiutil attach -nobrowse -mountpoint /tmp/vol "$D"; ditto "/tmp/vol/$N.app" "/Applications/$N.app"; hdiutil detach /tmp/vol
+          SASRI_SHOT=home,settings SASRI_SHOT_DIR="$PWD/shots/installed" bash -c 'mkdir -p "$SASRI_SHOT_DIR"; "/Applications/'"$N"'.app/Contents/MacOS/'"$N"'" & P=$!; (sleep 90; kill $P 2>/dev/null) & wait $P' || true
+          ls -la shots/installed dist; test -s shots/installed/home.png
+      - name: Make the Windows installer, run it and open the app
+        if: runner.os == 'Windows'
+        run: |
+          V=$(node -p "require('./package.json').version"); N="SaSri Flow $V"; mkdir -p dist shots/installed
+          command -v makensis || test -x "/c/Program Files (x86)/NSIS/makensis.exe" || choco install nsis -y --no-progress
+          PATH="$PATH:/c/Program Files (x86)/NSIS" makensis -V2 "-DV=$V" installer.nsi
+          powershell -Command "Start-Process -Wait 'dist\\SaSri-Flow-$V-Windows-x64-Setup.exe' '/S'"
+          I="$LOCALAPPDATA/Programs/$N"; ls "$I" | head -40
+          SASRI_SHOT=home,settings SASRI_SHOT_DIR="$(cygpath -w "$PWD/shots/installed")" timeout 90 "$I/$N.exe" || true
+          ls -la shots/installed dist; test -s shots/installed/home.png
+      - name: Keep the results
+        if: always()
+        run: |
+          mkdir -p ../pub && cp -r shots ../pub/ 2>/dev/null; cp dist/* ../pub/ 2>/dev/null; cd ../pub
+          for f in *.dmg *.exe; do [ -f "$f" ] || continue; { shasum -a 256 "$f" || sha256sum "$f"; } >> SHA256.txt; split -b 90m "$f" "$f.part-"; rm "$f"; done
+          B=flow-builds-desktop-fix-${{ matrix.name }}; git init -q -b $B; git config user.name ci; git config user.email ci@users.noreply.github.com
+          git add . && git commit -qm "build ${{ github.run_number }}" && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" $B
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Build
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest -Pemulator --stacktrace
+      - name: Start a phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install emulator platform-tools "system-images;android-34;google_apis;x86_64" >/dev/null
+          echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 15; adb shell settings put global window_animation_scale 0; adb shell settings put global hide_error_dialogs 1
+      - name: Browser, duplicates and pop-ups
+        run: |
+          P=$ANDROID_HOME/platform-tools; export PATH="$P:$PATH"; mkdir -p pub/shots
+          node mac-app/test/server.js & sleep 1; adb reverse tcp:8123 tcp:8123
+          adb install -r -g app/build/outputs/apk/debug/app-debug.apk; adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -r com.sasri.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee pub/result.txt
+          adb pull /sdcard/Android/data/com.sasri.downloader/files/ pull || true; cp pull/*.png pub/shots/ || true
+          adb logcat -d -b crash > pub/crash.txt || true
+          grep -q "^OK (" pub/result.txt
+      - name: Install the phone APK itself
+        if: always()
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"; adb uninstall com.sasri.downloader || true
+          gradle :app:assembleRelease -PsideBySide -q; adb install app/build/outputs/apk/release/app-release.apk 2>&1 | tee pub/install.txt
+          adb shell monkey -p com.sasri.downloader.v202 -c android.intent.category.LAUNCHER 1; sleep 12; adb exec-out screencap -p > pub/shots/release-home.png
+          adb shell pidof com.sasri.downloader.v202 | tee -a pub/install.txt; adb shell input keyevent 3; sleep 2; adb shell input swipe 500 1800 500 400; sleep 3; adb exec-out screencap -p > pub/shots/launcher.png
+          grep -q Success pub/install.txt
+      - name: Keep the results
+        if: always()
+        run: |
+          cd pub; B=flow-test-android-fix; git init -q -b $B; git config user.name ci; git config user.email ci@users.noreply.github.com
+          git add . && git commit -qm "build ${{ github.run_number }}" && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" $B

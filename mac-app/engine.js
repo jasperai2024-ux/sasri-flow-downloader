@@ -3,6 +3,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const fetcher = require('./tools');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
@@ -95,13 +96,32 @@ function setOnline(v) {
 // ---------- queue ----------
 function newItem(p) {
   return {
-    id: crypto.randomUUID(), url: p.url, title: p.title || p.url, site: !!p.site, torrent: !!p.torrent, auto: !!p.auto, format: p.format || null,
+    id: p.id || crypto.randomUUID(), url: p.url, title: p.title || p.url, site: !!p.site, torrent: !!p.torrent, auto: !!p.auto, format: p.format || null,
     audioOnly: !!p.audioOnly, web: !!p.web, priv: !!p.priv, referrer: p.referrer || null, subs: !!p.subs, trimFrom: p.trimFrom || null, trimTo: p.trimTo || null, label: p.label || '',
     status: 'queued', progress: 0, done: 0, total: p.total || 0, speed: 0, eta: -1, fileName: p.fileName || null,
     path: null, error: null, parts: [], createdAt: Date.now() + (p.order || 0), finishedAt: 0,
   };
 }
 
+/**
+ * The same thing already saved (and still on disk) or on its way, or null.
+ * Same link counts, and so does the same file name with exactly the same size.
+ * For videos the choice must match too: the MP3 of a video you have is not a duplicate.
+ */
+function duplicateOf(p) {
+  const link = u => String(u || '').split('#')[0];
+  const same = i => {
+    if (p.auto) return link(i.url) === link(p.url); // not known yet whether it is a file or a video
+    if (i.site || p.site) return i.site && p.site && link(i.url) === link(p.url) && !!i.audioOnly === !!p.audioOnly && (i.label || '') === (p.label || '')
+      && (i.trimFrom || null) === (p.trimFrom || null) && (i.trimTo || null) === (p.trimTo || null);
+    if (link(i.url) === link(p.url) && !/^(blob|data):/.test(p.url)) return true;
+    return !!p.fileName && p.total > 0 && i.total === p.total && [i.title, i.fileName].includes(p.fileName);
+  };
+  const saved = items.find(i => i.status === 'done' && i.path && fs.existsSync(i.path) && same(i));
+  if (saved) return { id: saved.id, name: saved.fileName || saved.title, path: saved.path, state: 'saved' };
+  const active = items.find(i => ['running', 'queued', 'waiting', 'paused'].includes(i.status) && same(i));
+  return active ? { id: active.id, name: active.fileName || active.title, path: null, state: 'active' } : null;
+}
 function add(list) {
   const arr = Array.isArray(list) ? list : [list];
   arr.forEach((p, n) => items.unshift(newItem({ ...p, order: n })));
@@ -114,14 +134,18 @@ function add(list) {
 const web = new Map();
 let webRetry = null;
 function onWebRetry(f) { webRetry = f; }
-function webStart(p, ctl, reuseId) {
-  let id = reuseId && get(reuseId) ? reuseId : null;
-  if (!id) { const it = newItem({ ...p, web: true }); id = it.id; items.unshift(it); }
-  web.set(id, ctl);
-  const dir = path.join(workRoot, id);
+/** A place for the browser to write to while a download is not in the list yet. */
+function webTemp() {
+  const key = crypto.randomUUID(), dir = path.join(workRoot, key);
   fs.mkdirSync(dir, { recursive: true });
+  return { key, tmp: path.join(dir, 'data.bin') };
+}
+function webStart(p, ctl, key, reuseId) {
+  let id = reuseId && get(reuseId) ? reuseId : null;
+  if (!id) { const it = newItem({ ...p, web: true, id: key }); id = it.id; items.unshift(it); }
+  web.set(id, ctl);
   update(id, { status: 'running', error: null, progress: 0, done: 0, speed: 0, eta: -1, fileName: p.fileName, title: p.title, total: p.total || 0 }, true);
-  return { id, tmp: path.join(dir, 'data.bin') };
+  return id;
 }
 function webProgress(id, done, total, speed) {
   const it = get(id); if (!it || it.status !== 'running') return;
@@ -337,47 +361,15 @@ function toolName(n) { return WIN ? n + '.exe' : n; }
 function ytdlpPath() { return path.join(binDir, toolName('yt-dlp')); }
 function ffmpegPath() { return path.join(binDir, toolName('ffmpeg')); }
 
-async function downloadTo(url, dest) {
-  const res = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': UA } });
-  if (!res.ok) throw new Error('Could not download ' + path.basename(dest) + ' (' + res.status + ')');
-  const buf = Buffer.from(await res.arrayBuffer());
-  await fsp.writeFile(dest + '.tmp', buf);
-  await fsp.rename(dest + '.tmp', dest);
-}
-
-function run(cmd, args) {
-  return new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => e ? reject(new Error(err || e.message)) : resolve(out)));
-}
-
-/** The video engine is fetched on first use (keeps the app small and always current). */
 function ensureTools() {
-  if (fs.existsSync(ytdlpPath()) && (process.platform === 'linux' || fs.existsSync(ffmpegPath()))) {
+  if (fs.existsSync(ytdlpPath()) && fetcher.ffmpegReady(binDir)) {
     tools = { state: 'ready', message: '' }; return Promise.resolve();
   }
   if (toolsPromise) return toolsPromise;
   tools = { state: 'installing', message: 'Setting up the video engine (first time only)…' }; emit();
   toolsPromise = (async () => {
-    const mac = process.platform === 'darwin';
-    await downloadTo(`https://github.com/yt-dlp/yt-dlp/releases/latest/download/${mac ? 'yt-dlp_macos' : WIN ? 'yt-dlp.exe' : 'yt-dlp_linux'}`, ytdlpPath());
-    await fsp.chmod(ytdlpPath(), 0o755);
-    if (WIN) {
-      const zip = path.join(binDir, 'ffmpeg.zip');
-      await downloadTo('https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip', zip);
-      // tar.exe ships with Windows 10 and 11 and reads zip files
-      await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', binDir, '--strip-components=2', '*/bin/ffmpeg.exe', '*/bin/ffprobe.exe']);
-      await fsp.rm(zip, { force: true });
-      if (!fs.existsSync(ffmpegPath())) throw new Error('ffmpeg is missing');
-    }
-    if (mac) {
-      for (const t of ['ffmpeg', 'ffprobe']) {
-        const zip = path.join(binDir, t + '.zip');
-        await downloadTo(`https://ffmpeg.martin-riedl.de/redirect/latest/macos/${process.arch === 'arm64' ? 'arm64' : 'amd64'}/release/${t}.zip`, zip);
-        await run('/usr/bin/ditto', ['-x', '-k', zip, binDir]);
-        await fsp.rm(zip, { force: true });
-        await fsp.chmod(path.join(binDir, t), 0o755);
-      }
-      try { await run('/usr/bin/xattr', ['-cr', binDir]); } catch {}
-    }
+    if (!fs.existsSync(ytdlpPath())) await fetcher.installYtdlp(ytdlpPath());
+    if (!fetcher.ffmpegReady(binDir)) await fetcher.installFfmpeg(binDir);
     tools = { state: 'ready', message: '' }; emit();
   })().catch(e => { tools = { state: 'error', message: 'Video engine could not be set up: ' + e.message }; toolsPromise = null; emit(); throw e; });
   return toolsPromise;
@@ -543,7 +535,8 @@ async function torrentDownload(id, job) {
 
 function updateTools() {
   if (!fs.existsSync(ytdlpPath())) return;
-  const p = spawn(ytdlpPath(), ['-U'], { stdio: 'ignore' }); p.on('error', () => {});
+  if (items.some(i => i.site && i.status === 'running')) return; // never swap the engine under a running download
+  fetcher.installYtdlp(ytdlpPath()).catch(() => {});
 }
 
-module.exports = { UA, FILE_EXT, cleanName, webStart, webProgress, webDone, webFail, onWebRetry, setProxy, init, getItems, getPrefs, setPrefs, add, pause, resume, remove, probe, setOnline, toolStatus, ensureTools, updateTools, folder, schedule, head, _test: { videoInfo, friendly } };
+module.exports = { UA, FILE_EXT, cleanName, duplicateOf, webTemp, webStart, webProgress, webDone, webFail, onWebRetry, setProxy, init, getItems, getPrefs, setPrefs, add, pause, resume, remove, probe, setOnline, toolStatus, ensureTools, updateTools, folder, schedule, head, _test: { videoInfo, friendly } };

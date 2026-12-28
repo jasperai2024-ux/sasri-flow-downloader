@@ -77,13 +77,13 @@ object AdBlock {
           var css = "$CSS";
           function addCss(){ try { var s=document.createElement('style'); s.textContent=css; (document.head||document.documentElement).appendChild(s);} catch(e){} }
           if (document.readyState==='loading') document.addEventListener('DOMContentLoaded', addCss); else addCss();
-          // Stop pages from opening pop-ups to other sites.
-          var o = window.open;
-          window.open = function(u){
-            try { var h = new URL(u, location.href).host; var a = h.split('.').slice(-2).join('.'), b = location.host.split('.').slice(-2).join('.');
-                  if (u && a !== b) { console.log('sasri-popup-blocked ' + u); return null; } } catch(e) {}
-            return o.apply(window, arguments);
-          };
+          // Remember what the person really tapped, so the app can tell a link from a pop-up ad.
+          function real(a){ var r=a.getBoundingClientRect(), s=getComputedStyle(a);
+            if (r.width*r.height > innerWidth*innerHeight*0.5 || s.visibility==='hidden' || Number(s.opacity)<0.1) return false;
+            return !!(a.innerText.trim() || a.querySelector('img,svg,picture,video,canvas') || a.getAttribute('aria-label') || s.backgroundImage!=='none'); }
+          document.addEventListener('click', function(e){ if (!e.isTrusted) return;
+            var a = e.target && e.target.closest && e.target.closest('a[href]');
+            window.__sasriClick = { h: a && real(a) ? String(a.href) : '', t: Date.now() }; }, true);
         })();
     """.trimIndent()
 }

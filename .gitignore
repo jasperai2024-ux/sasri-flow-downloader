@@ -7,3 +7,7 @@ local.properties
 mac/.build/
 .DS_Store
 mac-app/node_modules/
+
+mac-app/stage/
+mac-app/out/
+mac-app/dist/
