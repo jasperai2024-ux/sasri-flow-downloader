@@ -52,7 +52,53 @@ function setupSession(s) {
     if (d.resourceType === 'media' || MEDIA.test(d.url)) send('web-media', { wc: d.webContentsId, url: d.url });
     cb({});
   });
+  s.on('will-download', (_e, item, wc) => captureDownload(s, item, wc));
   if (vpn.state === 'on') s.setProxy({ proxyRules: 'socks5://127.0.0.1:19050' });
+}
+
+// ---------- files clicked in the built-in browser ----------
+const retries = new Map(); // url -> id of the list entry being started again
+const isPrivate = s => s !== session.fromPartition('persist:web');
+function captureDownload(s, item, wc) {
+  const chain = item.getURLChain();
+  const url = chain[0] || item.getURL();
+  const reuse = retries.get(url); retries.delete(url);
+  const name = engine.cleanName(item.getFilename());
+  const page = (() => { try { return wc && !wc.isDestroyed() ? wc.getURL() : ''; } catch { return ''; } })();
+  const { id, tmp } = engine.webStart({ url, title: name, fileName: name, total: item.getTotalBytes(), label: 'Browser', priv: isPrivate(s), referrer: page || null },
+    { pause: () => item.pause(), resume: () => item.resume(), cancel: () => { try { item.cancel(); } catch {} } }, reuse);
+  item.setSavePath(tmp); // must happen before this handler returns, or a save dialog opens
+  const wcId = wc && !wc.isDestroyed() ? wc.id : null;
+  send('web-download', { wc: wcId, id, name, blank: !page || page === 'about:blank' });
+  let last = 0, lastT = Date.now(), avg = 0;
+  item.on('updated', (_ev, state) => {
+    if (state === 'interrupted') return engine.webFail(id, 'Connection lost. Press Try again to continue.', item.canResume());
+    const got = item.getReceivedBytes(), now = Date.now();
+    if (now - lastT < 400) return;
+    const inst = Math.max(0, got - last) * 1000 / (now - lastT);
+    avg = avg ? avg * 0.7 + inst * 0.3 : inst; last = got; lastT = now;
+    engine.webProgress(id, got, item.getTotalBytes(), Math.round(avg));
+  });
+  item.once('done', (_ev, state) => {
+    if (state === 'completed') {
+      if (reuse && /html/.test(item.getMimeType()) && !/\.html?$/i.test(name)) return engine.webFail(id, 'This link has expired. Open the page and click download again.');
+      engine.webDone(id, tmp);
+    } else if (state !== 'cancelled') engine.webFail(id, "The site stopped this download. Open the page and click download again.");
+  });
+}
+engine.onWebRetry(it => {
+  if (it.priv || !/^https?:/.test(it.url)) return engine.webFail(it.id, 'Open the page and click download again.');
+  const s = session.fromPartition('persist:web'); setupSession(s);
+  retries.set(it.url, it.id);
+  s.downloadURL(it.url, it.referrer ? { headers: { Referer: it.referrer } } : undefined);
+});
+
+const isFileUrl = u => { try { return engine.FILE_EXT.test(new URL(u).pathname); } catch { return false; } };
+function addMagnet(url) {
+  const dn = /[?&]dn=([^&]+)/.exec(url); let title = 'Torrent';
+  if (dn) try { title = decodeURIComponent(dn[1].replace(/\+/g, ' ')); } catch {}
+  engine.add({ url, title, torrent: true, label: 'Torrent' });
+  send('web-download', { wc: null, name: title });
 }
 
 app.on('web-contents-created', (_e, wc) => {
@@ -63,7 +109,10 @@ app.on('web-contents-created', (_e, wc) => {
     const p = engine.getPrefs();
     let host = ''; try { host = new URL(url).host; } catch {}
     const opener = (() => { try { return new URL(wc.getURL()).host; } catch { return ''; } })();
+    if (url.startsWith('magnet:')) { addMagnet(url); return { action: 'deny' }; }
     if (!/^https?:/.test(url)) return { action: 'deny' };
+    // A new window that is really a file: download it instead of stopping it as a pop-up.
+    if (!adblock.isAdHost(host) && isFileUrl(url)) { wc.downloadURL(url, { headers: { Referer: wc.getURL() } }); return { action: 'deny' }; }
     if (!p.popupBlock) send('web-open-tab', { wc: wc.id, url });
     else if (adblock.isAdHost(host)) send('web-blocked', { wc: wc.id });
     else if (adblock.site(host) === adblock.site(opener)) send('web-open-tab', { wc: wc.id, url });
@@ -72,6 +121,7 @@ app.on('web-contents-created', (_e, wc) => {
   });
   const guard = (e, url, isMain) => {
     if (isMain === false) return;
+    if (url.startsWith('magnet:')) { e.preventDefault(); addMagnet(url); return; }
     if (!/^(https?|about|blob|data):/.test(url)) { e.preventDefault(); return; }
     let host = ''; try { host = new URL(url).host; } catch {}
     if (engine.getPrefs().adBlock && adblock.isAdHost(host)) { e.preventDefault(); send('web-blocked', { wc: wc.id }); }
@@ -170,6 +220,21 @@ ipcMain.handle('items', () => engine.getItems());
 ipcMain.handle('prefs', () => engine.getPrefs());
 ipcMain.handle('set-prefs', (_e, p) => engine.setPrefs(p));
 ipcMain.handle('probe', (_e, u) => engine.probe(u));
+// "Save" in the browser: look at the link with the tab's own sign-in, so members-only files aren't mistaken for a login page.
+const tabContents = id => { const { webContents } = require('electron'); const wc = Number.isInteger(id) ? webContents.fromId(id) : null; return wc && wc.getType() === 'webview' ? wc : null; };
+ipcMain.handle('web-probe', async (_e, wcId, url) => {
+  const wc = tabContents(wcId);
+  if (wc && /^https?:/.test(url)) {
+    try { const h = await engine.head(url, (u, o) => wc.session.fetch(u, { ...o, credentials: 'include' })); if (!h.isPage) return { kind: 'direct', url, head: h, web: true }; } catch {}
+  }
+  return engine.probe(url);
+});
+ipcMain.handle('web-download', (_e, wcId, url) => {
+  const wc = tabContents(wcId);
+  if (!wc || !/^https?:/.test(url)) return false;
+  wc.downloadURL(url, { headers: { Referer: wc.getURL() } });
+  return true;
+});
 ipcMain.handle('add', (_e, list) => engine.add(list));
 ipcMain.handle('pause', (_e, id) => engine.pause(id));
 ipcMain.handle('resume', (_e, id) => engine.resume(id));
@@ -201,7 +266,7 @@ ipcMain.handle('version', () => app.getVersion());
 // Open magnet links and .torrent files handed to the app by macOS.
 app.setAsDefaultProtocolClient('magnet');
 const whenReady = f => app.isReady() ? setTimeout(f, 50) : app.once('ready', () => setTimeout(f, 1500));
-app.on('open-url', (e, url) => { e.preventDefault(); if (url.startsWith('magnet:')) whenReady(() => engine.add({ url, title: (/[?&]dn=([^&]+)/.exec(url) || [])[1] ? decodeURIComponent(/[?&]dn=([^&]+)/.exec(url)[1].replace(/\+/g, ' ')) : 'Torrent', torrent: true, label: 'Torrent' })); });
+app.on('open-url', (e, url) => { e.preventDefault(); if (url.startsWith('magnet:')) whenReady(() => addMagnet(url)); });
 app.on('open-file', (e, file) => {
   e.preventDefault();
   if (!file.endsWith('.torrent')) return;

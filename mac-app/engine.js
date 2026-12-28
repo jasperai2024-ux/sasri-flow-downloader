@@ -51,7 +51,9 @@ function init(dir, onChange, onFinished) {
   try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(prefsFile, 'utf8')) }; } catch { prefs = { ...DEFAULT_PREFS }; }
   try {
     items = JSON.parse(fs.readFileSync(storeFile, 'utf8')).map(i =>
-      (i.status === 'running' || i.status === 'waiting') ? { ...i, status: 'queued', speed: 0 } : i);
+      // A browser download lives inside the browser session, so it can't silently continue after a restart: offer "Resume" instead.
+      i.web && i.status !== 'done' ? { ...i, status: 'paused', speed: 0, error: null }
+        : (i.status === 'running' || i.status === 'waiting') ? { ...i, status: 'queued', speed: 0 } : i);
   } catch { items = []; }
   if (fs.existsSync(path.join(binDir, toolName('yt-dlp')))) tools = { state: 'ready', message: '' };
   setTimeout(schedule, 800);
@@ -94,7 +96,7 @@ function setOnline(v) {
 function newItem(p) {
   return {
     id: crypto.randomUUID(), url: p.url, title: p.title || p.url, site: !!p.site, torrent: !!p.torrent, auto: !!p.auto, format: p.format || null,
-    audioOnly: !!p.audioOnly, subs: !!p.subs, trimFrom: p.trimFrom || null, trimTo: p.trimTo || null, label: p.label || '',
+    audioOnly: !!p.audioOnly, web: !!p.web, priv: !!p.priv, referrer: p.referrer || null, subs: !!p.subs, trimFrom: p.trimFrom || null, trimTo: p.trimTo || null, label: p.label || '',
     status: 'queued', progress: 0, done: 0, total: p.total || 0, speed: 0, eta: -1, fileName: p.fileName || null,
     path: null, error: null, parts: [], createdAt: Date.now() + (p.order || 0), finishedAt: 0,
   };
@@ -106,15 +108,61 @@ function add(list) {
   save(true); emit(); schedule();
 }
 
+// ---------- downloads started inside the built-in browser ----------
+// Chromium does the transfer, so sign-ins, forms, one-time links and generated files all work.
+// We only mirror it into the list. `ctl` is { pause, resume, cancel }.
+const web = new Map();
+let webRetry = null;
+function onWebRetry(f) { webRetry = f; }
+function webStart(p, ctl, reuseId) {
+  let id = reuseId && get(reuseId) ? reuseId : null;
+  if (!id) { const it = newItem({ ...p, web: true }); id = it.id; items.unshift(it); }
+  web.set(id, ctl);
+  const dir = path.join(workRoot, id);
+  fs.mkdirSync(dir, { recursive: true });
+  update(id, { status: 'running', error: null, progress: 0, done: 0, speed: 0, eta: -1, fileName: p.fileName, title: p.title, total: p.total || 0 }, true);
+  return { id, tmp: path.join(dir, 'data.bin') };
+}
+function webProgress(id, done, total, speed) {
+  const it = get(id); if (!it || it.status !== 'running') return;
+  update(id, { done, total: total || it.total, speed, progress: total > 0 ? done / total : 0, eta: total > 0 && speed > 1 ? Math.round((total - done) / speed) : -1 });
+}
+async function webDone(id, tmp) {
+  web.delete(id);
+  const it = get(id); if (!it) return;
+  try {
+    const size = (await fsp.stat(tmp)).size;
+    const dest = await finish(tmp, it.fileName);
+    fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+    update(id, { status: 'done', path: dest, fileName: path.basename(dest), progress: 1, done: size, total: size, speed: 0, eta: -1, error: null, finishedAt: Date.now() }, true);
+    onDone(get(id));
+  } catch (e) { update(id, { status: 'failed', speed: 0, error: "Couldn't save the file: " + e.message }, true); }
+  schedule();
+}
+function webFail(id, message, keep) {
+  if (!keep) web.delete(id);
+  if (get(id)) update(id, { status: 'failed', speed: 0, error: message }, true);
+  schedule();
+}
+
 function pause(id) {
+  const w = web.get(id);
+  if (w) { w.pause(); update(id, { status: 'paused', speed: 0 }, true); return; }
   update(id, { status: 'paused', speed: 0 }, true);
   stopJob(id);
   schedule();
 }
-function resume(id) { update(id, { status: 'queued', error: null }, true); schedule(); }
+function resume(id) {
+  const it = get(id); if (!it) return;
+  const w = web.get(id);
+  if (w) { update(id, { status: 'running', error: null }, true); w.resume(); return; }
+  if (it.web) { if (webRetry) webRetry(it); return; }
+  update(id, { status: 'queued', error: null }, true); schedule();
+}
 
 function remove(id, deleteFile) {
   const it = get(id); if (!it) return;
+  const w = web.get(id); if (w) { web.delete(id); w.cancel(); }
   stopJob(id);
   fs.rmSync(path.join(workRoot, id), { recursive: true, force: true });
   if (deleteFile && it.path) { try { require('electron').shell.trashItem(it.path); } catch { try { fs.rmSync(it.path, { force: true }); } catch {} } }
@@ -157,13 +205,18 @@ function schedule() {
 }
 
 // ---------- plain files ----------
-function cleanName(n) { return (n || 'download').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120); }
+function cleanName(n) {
+  const s = String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '_').trim() || 'download';
+  if (s.length <= 120) return s;
+  const ext = path.extname(s).slice(0, 12);
+  return s.slice(0, 120 - ext.length) + ext; // shorten the name, never the file type
+}
 
 const EXT_BY_MIME = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'application/pdf': 'pdf', 'application/zip': 'zip',
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'application/x-apple-diskimage': 'dmg', 'application/vnd.android.package-archive': 'apk' };
 
-async function head(url) {
-  const res = await xfetch(url, { headers: { Range: 'bytes=0-0', 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+async function head(url, fetcher = xfetch) {
+  const res = await fetcher(url, { headers: { Range: 'bytes=0-0', 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(20000) });
   try { res.body && res.body.cancel(); } catch {}
   if (!res.ok) throw new Error('Server answered ' + res.status);
   const mime = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
@@ -484,4 +537,4 @@ function updateTools() {
   const p = spawn(ytdlpPath(), ['-U'], { stdio: 'ignore' }); p.on('error', () => {});
 }
 
-module.exports = { UA, setProxy, init, getItems, getPrefs, setPrefs, add, pause, resume, remove, probe, setOnline, toolStatus, ensureTools, updateTools, folder, schedule, head, _test: { videoInfo, friendly } };
+module.exports = { UA, FILE_EXT, cleanName, webStart, webProgress, webDone, webFail, onWebRetry, setProxy, init, getItems, getPrefs, setPrefs, add, pause, resume, remove, probe, setOnline, toolStatus, ensureTools, updateTools, folder, schedule, head, _test: { videoInfo, friendly } };
