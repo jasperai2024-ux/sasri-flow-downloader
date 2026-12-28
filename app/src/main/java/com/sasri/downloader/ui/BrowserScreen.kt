@@ -13,6 +13,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,13 +85,19 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.sasri.downloader.Tab
 import com.sasri.downloader.Ui
+import com.sasri.downloader.engine.Downloads
+import com.sasri.downloader.engine.Http
+import com.sasri.downloader.engine.Item
 import com.sasri.downloader.engine.Prefs
 import com.sasri.downloader.engine.UA
 import com.sasri.downloader.engine.Vpn
+import com.sasri.downloader.engine.WebSession
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 private val MEDIA = Regex("\\.(mp4|webm|m4v|mov|m3u8|mp3|m4a)(\\?|$)", RegexOption.IGNORE_CASE)
+
+private val FILE = Regex("\\.(zip|rar|7z|apk|pdf|epub|docx?|xlsx?|pptx?|iso|exe|dmg|mp3|m4a|flac|wav|mp4|mkv|webm|mov|torrent)$", RegexOption.IGNORE_CASE)
 
 /** One browser tab. Private tabs keep no cookies, cache or history after they close. */
 class WebTab(val id: Int, val incognito: Boolean, val view: WebView) {
@@ -98,7 +105,10 @@ class WebTab(val id: Int, val incognito: Boolean, val view: WebView) {
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(100)
     var blocked by mutableIntStateOf(0)
+    var loaded = false // true once a real page has been shown
     val found = mutableStateListOf<String>()
+    /** Whose sign-in downloads from this tab use. */
+    var session = WebSession.NORMAL
 }
 
 object Web {
@@ -121,6 +131,7 @@ object Web {
     fun newTab(ctx: Context, incognito: Boolean, url: String? = null): WebTab {
         val id = nextId++
         val t = WebTab(id, incognito, makeView(ctx, id, incognito))
+        if (incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) t.session = "incognito-$id"
         tabs.add(t); current = id
         if (url != null) open(t, url)
         return t
@@ -140,10 +151,39 @@ object Web {
         if (t.incognito) { t.view.clearCache(true); t.view.clearHistory(); t.view.clearFormData() }
         t.view.destroy()
         if (t.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebSession.close("incognito-$id")
             runCatching { ProfileStore.getInstance().deleteProfile("incognito-$id") }
         }
                 if (current == id) current = if (tabs.isEmpty()) -1 else tabs[(i - 1).coerceAtLeast(0)].id
         if (tabs.isEmpty()) newTab(ctx, false)
+    }
+
+    /**
+     * WebView never downloads by itself: without this, tapping a file does nothing at all.
+     * Works out what was tapped and asks before saving it.
+     */
+    private fun offerFile(view: WebView, t: WebTab, url: String, disposition: String?, mime: String?, size: Long) {
+        val type = (mime ?: "").substringBefore(';').trim()
+        val page = view.url?.takeIf { it.startsWith("http") }
+        when {
+            url.startsWith("blob:") -> view.evaluateJavascript("(window.__sasriDl||{}).n||''") { n ->
+                val given = runCatching { org.json.JSONArray("[$n]").getString(0) }.getOrNull()
+                val name = Http.cleanName(given, type)
+                Ui.webFile.value = WebFile(name, type, size) { PageFiles.saveBlob(view, url, name, type) }
+            }
+            url.startsWith("data:") -> view.evaluateJavascript("(window.__sasriDl||{}).n||''") { n ->
+                val given = runCatching { org.json.JSONArray("[$n]").getString(0) }.getOrNull()
+                val name = Http.cleanName(given, type)
+                Ui.webFile.value = WebFile(name, type, -1) { PageFiles.saveData(url, name, type) }
+            }
+            url.startsWith("http") -> {
+                val name = Http.fileName(disposition, url, type)
+                Ui.webFile.value = WebFile(name, type, size) {
+                    Downloads.add(Item(url = url, title = name, fileName = name, mime = type.ifBlank { null }, total = size.coerceAtLeast(0),
+                        session = t.session, referer = page, label = "Browser"))
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -151,12 +191,13 @@ object Web {
         val w = WebView(ctx)
         if (incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             runCatching {
-                ProfileStore.getInstance().getOrCreateProfile("incognito-$id")
+                val profile = ProfileStore.getInstance().getOrCreateProfile("incognito-$id")
+                WebSession.open("incognito-$id", profile.cookieManager)
                 WebViewCompat.setProfile(w, "incognito-$id")
             }
         }
         w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        w.setBackgroundColor(0xFF0C0F33.toInt())
+        w.setBackgroundColor(0xFF081012.toInt())
         w.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = true
             setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = false
@@ -165,10 +206,21 @@ object Web {
             if (incognito) cacheMode = WebSettings.LOAD_NO_CACHE
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, false)
+        w.addJavascriptInterface(PageFiles.Bridge(), PageFiles.BRIDGE)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(w, PageFiles.SCRIPT, setOf("*")) }
+        }
         if (Prefs.popupBlock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching { WebViewCompat.addDocumentStartJavaScript(w, AdBlock.SCRIPT, setOf("*")) }
         }
         fun tab() = tabs.firstOrNull { it.id == id }
+
+        w.setDownloadListener { url, _, disposition, mime, size ->
+            val t = tab() ?: return@setDownloadListener
+            offerFile(w, t, url, disposition, mime, size)
+            // This tab only existed to deliver a file: go back to where the person was.
+            if (!t.loaded) w.post { if (tabs.size > 1 && !t.incognito) close(w.context, id) else t.url = null }
+        }
 
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -182,6 +234,11 @@ object Web {
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val s = request.url.scheme ?: ""
+                if (s == "magnet" && request.hasGesture()) {
+                    if (TorrentAdd.magnet(request.url.toString())) Toast.makeText(view.context, "Torrent added to downloads", Toast.LENGTH_SHORT).show()
+                    return true
+                }
+                if (s == "blob") return false
                 if (s != "http" && s != "https") return true // no jumps to other apps or app stores
                 if (Prefs.adBlock && request.isForMainFrame && AdBlock.isAdHost(request.url.host)) { tab()?.let { it.blocked++ }; return true }
                 return false
@@ -189,6 +246,7 @@ object Web {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 tab()?.let { t -> if (url != t.url) t.found.clear(); t.url = url }
             }
+            override fun onPageCommitVisible(view: WebView, url: String) { if (url != "about:blank") tab()?.loaded = true }
             override fun onPageFinished(view: WebView, url: String) {
                 tab()?.let { it.url = url; it.title = view.title ?: "" }
                 if (Prefs.adBlock) view.evaluateJavascript(
@@ -207,10 +265,13 @@ object Web {
                         if (handled) return
                         handled = true
                         val host = Uri.parse(url).host
+                        val file = url.startsWith("blob:") || FILE.containsMatchIn(Uri.parse(url).path ?: "")
                         val sameSite = AdBlock.site(host) == AdBlock.site(Uri.parse(view.url ?: "").host)
                         when {
                             !Prefs.popupBlock -> newTab(view.context, incognito, url)
                             AdBlock.isAdHost(host) || !isUserGesture -> tab()?.let { it.blocked++ }
+                            // A new window that is really a file: offer the download, don't treat it as a pop-up.
+                            file -> tab()?.let { offerFile(view, it, url, null, null, -1) }
                             sameSite -> newTab(view.context, incognito, url)
                             else -> { popup = url; tab()?.let { it.blocked++ } }
                         }
@@ -256,15 +317,15 @@ fun BrowserScreen() {
 
     val accent = if (t.incognito) C.Violet else C.Cyan
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(if (t.incognito) Color(0xF2241446) else Color(0xF2141A48)).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (t.url != null) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.Soft, modifier = Modifier.size(40.dp).clip(CircleShape).clickable { if (t.view.canGoBack()) t.view.goBack() else { t.url = null; t.view.loadUrl("about:blank") } }.padding(9.dp))
+        Row(Modifier.fillMaxWidth().background(if (t.incognito) Color(0xF2241446) else Color(0xF2101E21)).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (t.url != null) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.Soft, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { if (t.view.canGoBack()) t.view.goBack() else { t.url = null; t.view.loadUrl("about:blank") } }.padding(12.dp))
             AddressBar(field, { field = it }, t.url != null, t.incognito, Modifier.weight(1f)) { focus.clearFocus(); Web.open(t, field) }
-            Spacer(Modifier.width(6.dp))
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).border(1.5.dp, accent, RoundedCornerShape(9.dp)).clickable { tabsSheet = true }, contentAlignment = Alignment.Center) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, accent, RoundedCornerShape(8.dp)).clickable { tabsSheet = true }, contentAlignment = Alignment.Center) {
                 Text("${Web.tabs.size}", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
             Box {
-                Icon(Icons.Outlined.MoreVert, "Menu", tint = C.Soft, modifier = Modifier.size(40.dp).clip(CircleShape).clickable { menu = true }.padding(9.dp))
+                Icon(Icons.Outlined.MoreVert, "Menu", tint = C.Soft, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { menu = true }.padding(12.dp))
                 DropdownMenu(menu, { menu = false }, containerColor = C.Panel) {
                     DropdownMenuItem({ Text("New tab") }, { menu = false; Web.newTab(ctx, false) })
                     DropdownMenuItem({ Text("New incognito tab") }, { menu = false; Web.newTab(ctx, true) })
@@ -276,10 +337,10 @@ fun BrowserScreen() {
         }
         if (t.url != null && t.progress < 100) LinearProgressIndicator(progress = { t.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = accent, trackColor = Color.Transparent)
         Web.popup?.let { p ->
-            Row(Modifier.fillMaxWidth().background(Color(0xFF2A1B5C)).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF2B2716)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Pop-up blocked: ${Uri.parse(p).host ?: p}", style = Small.copy(color = C.Soft), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text("Open", color = C.CyanText, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { Web.popup = null; Web.newTab(ctx, t.incognito, p) }.padding(8.dp))
-                Icon(Icons.Outlined.Close, "Dismiss", tint = C.Muted, modifier = Modifier.size(32.dp).clickable { Web.popup = null }.padding(6.dp))
+                Text("Open", color = C.CyanText, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.clickable { Web.popup = null; Web.newTab(ctx, t.incognito, p) }.padding(8.dp))
+                Icon(Icons.Outlined.Close, "Dismiss", tint = C.Muted, modifier = Modifier.size(48.dp).clickable { Web.popup = null }.padding(12.dp))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -287,13 +348,14 @@ fun BrowserScreen() {
             else key(t.id) { AndroidView({ (t.view.parent as? ViewGroup)?.removeView(t.view); t.view }, Modifier.fillMaxSize()) }
         }
         if (t.url != null) {
-            Row(Modifier.fillMaxWidth().background(Color(0xF2070B28)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().background(Color(0xF20A1517)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (t.found.isNotEmpty()) "Video found on this page" else t.title.ifBlank { "This page" }, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
                     Text(listOfNotNull("${t.blocked} ads & pop-ups blocked", if (vpn == Vpn.State.ON) "VPN on" else null, if (t.incognito) "Private" else null).joinToString(" · "), style = Small)
                 }
-                GradButton("Save", height = 44.dp, icon = Icons.Outlined.Download) {
+                GradButton("Save", height = 48.dp, icon = Icons.Outlined.Download) {
                     Ui.sniffed.value = t.found.toList()
+                    Ui.sheetWeb.value = Pair<String, String?>(t.session, t.url)
                     Ui.sheetUrl.value = t.url
                 }
             }
@@ -302,30 +364,30 @@ fun BrowserScreen() {
 
     if (tabsSheet) {
         ModalBottomSheet({ tabsSheet = false }, containerColor = C.Panel) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
                 Text("Tabs", style = H2)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GradButton("New tab", Modifier.weight(1f), height = 46.dp) { Web.newTab(ctx, false); tabsSheet = false }
-                    Row(Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x33A78BFA)).border(1.5.dp, C.Violet, RoundedCornerShape(14.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GradButton("New tab", Modifier.weight(1f), height = 48.dp) { Web.newTab(ctx, false); tabsSheet = false }
+                    Row(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(16.dp)).background(C.Card).border(1.dp, C.Violet, RoundedCornerShape(16.dp))
                         .clickable { Web.newTab(ctx, true); tabsSheet = false }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.VisibilityOff, null, tint = C.Text, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                        Text("Private tab", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Icon(Icons.Outlined.VisibilityOff, null, tint = C.Text, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(8.dp))
+                        Text("Private tab", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 LazyColumn(Modifier.fillMaxWidth().height(320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(Web.tabs.toList(), key = { it.id }) { x ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (x.id == Web.current) Color(0x1A22D3EE) else Color(0x0DFFFFFF))
-                            .border(1.dp, if (x.id == Web.current) (if (x.incognito) C.Violet else C.Cyan) else C.Border, RoundedCornerShape(12.dp))
-                            .clickable { Web.current = x.id; tabsSheet = false }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (x.incognito) { Icon(Icons.Outlined.VisibilityOff, "Private", tint = C.Violet, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)) }
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(if (x.id == Web.current) Color(0x1F4FD1C5) else C.Card)
+                            .border(1.dp, if (x.id == Web.current) (if (x.incognito) C.Violet else C.Cyan) else C.Border, RoundedCornerShape(16.dp))
+                            .clickable { Web.current = x.id; tabsSheet = false }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (x.incognito) { Icon(Icons.Outlined.VisibilityOff, "Private", tint = C.Violet, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)) }
                             Column(Modifier.weight(1f)) {
                                 Text(x.title.ifBlank { if (x.url == null) (if (x.incognito) "Private tab" else "New tab") else x.url!! }, color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (x.url != null) Text(Uri.parse(x.url ?: "").host ?: "", style = Small, maxLines = 1)
                             }
-                            Icon(Icons.Outlined.Close, "Close tab", tint = C.Muted, modifier = Modifier.size(34.dp).clip(CircleShape).clickable { Web.close(ctx, x.id) }.padding(7.dp))
+                            Icon(Icons.Outlined.Close, "Close tab", tint = C.Muted, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { Web.close(ctx, x.id) }.padding(12.dp))
                         }
                     }
                 }
@@ -336,7 +398,7 @@ fun BrowserScreen() {
 
 @Composable
 private fun AddressBar(value: String, onChange: (String) -> Unit, secure: Boolean, incognito: Boolean, modifier: Modifier, onGo: () -> Unit) {
-    Row(modifier.height(44.dp).clip(CircleShape).background(Color(0xB3080C28)).border(1.dp, if (incognito) Color(0x99A78BFA) else Color(0x4DA0AFFF), CircleShape).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.height(48.dp).clip(CircleShape).background(C.Field).border(1.dp, if (incognito) Color(0x99A78BFA) else C.Border, CircleShape).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (incognito) Icons.Outlined.VisibilityOff else if (secure) Icons.Outlined.Lock else Icons.Outlined.Search, null, tint = if (incognito) C.Violet else if (secure) C.Mint else C.Muted, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
@@ -351,34 +413,34 @@ private fun AddressBar(value: String, onChange: (String) -> Unit, secure: Boolea
 private fun StartPage(ctx: Context, focus: FocusManager, t: WebTab) {
     var q by remember(t.id) { mutableStateOf("") }
     val shortcuts = Prefs.shortcuts.lines().mapNotNull { l -> l.split('|').takeIf { it.size == 2 } }
-    val tints = listOf(Color(0x3322D3EE), Color(0x33A78BFA), Color(0x3334D399), Color(0x33F0ABFC))
+    val tints = listOf(C.Card, C.Card, C.Card, C.Card)
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         if (t.incognito) {
-            Icon(Icons.Outlined.VisibilityOff, null, tint = C.Violet, modifier = Modifier.size(44.dp))
-            Spacer(Modifier.height(12.dp))
-            Text("Private tab", style = Title.copy(fontSize = 26.sp), textAlign = TextAlign.Center)
+            Icon(Icons.Outlined.VisibilityOff, null, tint = C.Violet, modifier = Modifier.size(48.dp))
+            Spacer(Modifier.height(16.dp))
+            Text("Private tab", style = Title, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text("Nothing from this tab is kept on your phone: no history, cache or cookies after you close it. Turn on the VPN to hide your browsing from your network too.", style = Small, textAlign = TextAlign.Center)
-        } else Text("What will you discover?", style = Title.copy(fontSize = 26.sp), textAlign = TextAlign.Center)
-        Spacer(Modifier.height(22.dp))
+        } else Text("What will you discover?", style = Title, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
         AddressBar(q, { q = it }, false, t.incognito, Modifier.fillMaxWidth()) { focus.clearFocus(); if (q.isNotBlank()) Web.open(t, q) }
-        Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             shortcuts.take(4).forEachIndexed { i, (name, link) ->
                 Column(
-                    Modifier.weight(1f).height(92.dp).clip(RoundedCornerShape(16.dp)).background(tints[i % tints.size]).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(16.dp))
+                    Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(16.dp)).background(tints[i % tints.size]).border(1.dp, C.Border, RoundedCornerShape(16.dp))
                         .clickable { Web.open(t, link) }.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
                         Text(name.take(1).uppercase(), color = C.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text(name, color = C.Text, fontSize = 13.sp, maxLines = 1)
+                    Text(name, color = C.Text, fontSize = 14.sp, maxLines = 1)
                 }
             }
         }
-        Spacer(Modifier.height(18.dp))
-        Text("Ads and pop-ups are blocked. Tap Save on any page to find its video.", style = Small, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(16.dp))
+        Text("Ads and pop-ups are blocked. Tap any file to download it, or Save to find a page's video.", style = Small, textAlign = TextAlign.Center)
     }
 }

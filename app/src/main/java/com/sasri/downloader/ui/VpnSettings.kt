@@ -58,11 +58,11 @@ fun VpnScreen() {
     LaunchedEffect(state) { while (state == Vpn.State.ON) { now = System.currentTimeMillis(); delay(1000) } }
     val on = state == Vpn.State.ON
     val connecting = state == Vpn.State.CONNECTING
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("VPN", style = Title, modifier = Modifier.fillMaxWidth())
         Pill(if (on) "Free · powered by the Tor network" else "Free · no account needed", dot = if (on) C.Green else C.Violet)
         Box(
-            Modifier.padding(top = 10.dp).size(196.dp).shadow(if (on) 40.dp else 16.dp, CircleShape, ambientColor = C.Cyan, spotColor = C.Cyan).clip(CircleShape)
+            Modifier.padding(top = 8.dp).size(192.dp).shadow(if (on) 40.dp else 16.dp, CircleShape, ambientColor = C.Cyan, spotColor = C.Cyan).clip(CircleShape)
                 .background(when {
                     on -> Brush.radialGradient(listOf(Color(0xFF5EEAF7), Color(0xFF10B981), Color(0xFF065F46)))
                     connecting -> Brush.radialGradient(listOf(Color(0xFF8B5CF6), Color(0xFF4C1D95)))
@@ -71,11 +71,11 @@ fun VpnScreen() {
                 .clickable { Vpn.toggle() },
             contentAlignment = Alignment.Center
         ) {
-            if (connecting) CircularProgressIndicator(progress = { progress / 100f }, color = Color.White, trackColor = Color(0x33FFFFFF), strokeWidth = 5.dp, modifier = Modifier.size(170.dp))
+            if (connecting) CircularProgressIndicator(progress = { progress / 100f }, color = Color.White, trackColor = Color(0x33FFFFFF), strokeWidth = 5.dp, modifier = Modifier.size(168.dp))
             Icon(Icons.Outlined.PowerSettingsNew, if (on) "Disconnect VPN" else "Connect VPN", tint = Color.White, modifier = Modifier.size(64.dp))
         }
         Text(when { on -> "Protected"; connecting -> "Connecting… $progress%"; state == Vpn.State.ERROR -> "Couldn't connect"; else -> "Not connected" },
-            style = H2.copy(fontSize = 24.sp, color = if (on) C.Mint else C.Text))
+            style = H2.copy(fontSize = 20.sp, color = if (on) C.Mint else C.Text))
         Text(when {
             on -> "Connected ${fmtClock((now - since) / 1000)} · ${msg}"
             connecting -> msg.ifBlank { "Building a private route…" } + " (the first connection can take up to a minute)"
@@ -83,16 +83,16 @@ fun VpnScreen() {
             else -> "Tap the button to connect"
         }, style = Body.copy(color = C.Muted), textAlign = TextAlign.Center)
         Glass(Modifier.fillMaxWidth()) {
-            Text("What the VPN does", style = H2.copy(fontSize = 15.sp))
-            Spacer(Modifier.height(6.dp))
+            Text("What the VPN does", style = H2)
+            Spacer(Modifier.height(8.dp))
             listOf(
                 "Hides your browsing from your Wi-Fi or mobile network",
                 "Opens sites your school, office or network blocks",
                 "Covers the SaSri browser and all downloads, except torrents",
                 "Free, with no sign-up and no data limit",
             ).forEach {
-                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(C.grad)); Spacer(Modifier.width(12.dp)); Text(it, style = Body)
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(C.grad)); Spacer(Modifier.width(16.dp)); Text(it, style = Body)
                 }
             }
             HorizontalDivider(color = Color(0x12FFFFFF), modifier = Modifier.padding(vertical = 8.dp))
@@ -106,11 +106,11 @@ private fun fmtClock(s: Long) = "%02d:%02d:%02d".format(s / 3600, (s % 3600) / 6
 
 @Composable
 fun SettingsScreen() {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.Text, modifier = Modifier.size(40.dp).clip(CircleShape).clickable { Ui.tab.value = Tab.Home }.padding(8.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Settings", style = Title.copy(fontSize = 26.sp))
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.Text, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { Ui.tab.value = Tab.Home }.padding(12.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Settings", style = Title)
         }
         Section("Speed") {
             Stepper("Files at the same time", Prefs.maxFiles, 1, 10) { Prefs.maxFiles = it; Downloads.schedule() }
@@ -137,7 +137,7 @@ fun SettingsScreen() {
             HorizontalDivider(color = Color(0x12FFFFFF))
             Toggle("Connect VPN when SaSri opens", Prefs.vpnAuto) { Prefs.vpnAuto = it }
             HorizontalDivider(color = Color(0x12FFFFFF))
-            Text("Subtitle language", style = Body, modifier = Modifier.padding(top = 10.dp))
+            Text("Subtitle language", style = Body, modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("en" to "English", "ta" to "தமிழ்", "hi" to "हिन्दी").forEach { (v, l) -> Pill(l, selected = Prefs.subsLang == v, onClick = { Prefs.subsLang = v }) }
@@ -147,7 +147,7 @@ fun SettingsScreen() {
             Text("SaSri Flow Downloader 2.0.1", style = Body)
             Text("Search engine: Google", style = Small)
             Text("Files are saved in Downloads › SaSri.", style = Small)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text("Download only what you own or have permission to save. Private and copy-protected videos are not supported.", style = Small)
         }
     }
@@ -155,9 +155,9 @@ fun SettingsScreen() {
 
 @Composable
 fun Section(title: String, content: @Composable () -> Unit) {
-    Glass(Modifier.fillMaxWidth(), pad = 18.dp) {
+    Glass(Modifier.fillMaxWidth(), pad = 16.dp) {
         Text(title, style = H2)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         content()
     }
 }

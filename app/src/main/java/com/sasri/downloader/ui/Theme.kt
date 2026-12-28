@@ -1,5 +1,18 @@
 package com.sasri.downloader.ui
 
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -44,26 +57,37 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/*
+ * SaSri Flow: design tokens, shared with the desktop app.
+ * Grid   every size and gap is a multiple of 8 (4 only between a label and its own detail line)
+ * Type   12/16 · 14/24 · 16/24 · 20/24 · 32/40 · 40/48
+ * Glass  1 base (nav, bars) · 2 panel (lists, settings) · 3 raised (the paste box)
+ * Light  one source, the S mark. It takes the hue of the section and brightens while files come in.
+ */
 object C {
-    val Navy = Color(0xFF0C0F33)
-    val Navy2 = Color(0xFF0B1236)
-    val Deep = Color(0xFF170F44)
-    val Panel = Color(0xFF121849)
-    val Cyan = Color(0xFF22D3EE)
-    val Blue = Color(0xFF3B82F6)
-    val CyanText = Color(0xFF5EEAF7)
-    val Muted = Color(0xFFAEB7E0)
-    val Text = Color(0xFFFFFFFF)
-    val Soft = Color(0xFFDCE2FF)
-    val Card = Color(0x0DFFFFFF)
-    val Border = Color(0x428CA0FF)
-    val Green = Color(0xFF34D399)
-    val Mint = Color(0xFF6EE7B7)
-    val Violet = Color(0xFFA78BFA)
-    val Pink = Color(0xFFF0ABFC)
-    val Red = Color(0xFFFB7185)
-    val OnCyan = Color(0xFF06122E)
-    val grad = Brush.horizontalGradient(listOf(Cyan, Blue))
+    val Navy = Color(0xFF081012)
+    val Navy2 = Color(0xFF0B1719)
+    val Deep = Color(0xFF0A1416)
+    val Panel = Color(0xFF14262A)
+    val Cyan = Color(0xFF4FD1C5)
+    val Blue = Color(0xFF63B3ED)
+    val CyanText = Color(0xFF7FE3D9)
+    val Muted = Color(0xFF93A9A7)
+    val Text = Color(0xFFEDF5F4)
+    val Soft = Color(0xFFC9D8D6)
+    val Card = Color(0x1296CDCB)
+    val Border = Color(0x1AD6F5F2)
+    val EdgeLit = Color(0x4DD6F5F2)
+    val Field = Color(0x8F030A0C)
+    val Green = Color(0xFF86D3A4)
+    val Mint = Color(0xFF86D3A4)
+    val Violet = Color(0xFFC3A6F2)
+    val Pink = Color(0xFFF09A78)
+    val Saffron = Color(0xFFF3BE5A)
+    val Copper = Color(0xFFF09A78)
+    val Red = Color(0xFFFF8C8C)
+    val OnCyan = Color(0xFF04181A)
+    val grad = Brush.horizontalGradient(listOf(Cyan, Cyan))
 }
 
 @Composable
@@ -77,38 +101,66 @@ fun SaSriTheme(content: @Composable () -> Unit) {
     )
 }
 
-/** Deep navy with the cyan and purple glows from the design. */
+private const val S_MARK = "M85 0C52 24 12 58 2 78C-1 85 0 92 4 98C14 110 28 126 34 134C38 141 39 148 39 153C46 128 38 117 29 97C25 88 26 80 30 71C40 51 62 28 85 0ZM51 58C58 82 72 97 82 110C90 121 89 130 84 139C72 157 36 184 14 200C32 177 50 155 58 141C64 128 63 117 58 106C49 86 46 76 51 58Z"
+
+/**
+ * The room every screen sits in. [hue] is the section colour, [lit] (0..1) is how bright the S is,
+ * and [hero] puts the S at full size behind the Home headline.
+ */
 @Composable
-fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun Backdrop(modifier: Modifier = Modifier, hue: Color = C.Cyan, lit: Float = .5f, hero: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    val mark = remember { PathParser().parsePathString(S_MARK).toPath() }
+    val glow by animateFloatAsState(lit, tween(1200), label = "light")
+    val presence by animateFloatAsState(if (hero) 1f else .16f, tween(600), label = "presence")
+    val tint by animateColorAsState(hue, tween(600), label = "hue")
     Box(
         modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(listOf(C.Navy2, C.Navy, C.Deep)))
+            .background(Brush.verticalGradient(listOf(C.Navy2, C.Navy)))
             .drawBehind {
-                drawCircle(Brush.radialGradient(listOf(Color(0x3322D3EE), Color.Transparent), center = Offset(size.width * .15f, 0f), radius = size.width * .9f), radius = size.width * .9f, center = Offset(size.width * .15f, 0f))
-                drawCircle(Brush.radialGradient(listOf(Color(0x55C026D3), Color.Transparent), center = Offset(size.width, size.height), radius = size.width), radius = size.width, center = Offset(size.width, size.height))
+                val pool = Offset(size.width * .92f, size.height * .12f)
+                val r = size.width * 1.1f
+                drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = .12f + .26f * glow), Color.Transparent), center = pool, radius = r), radius = r, center = pool)
+                val floor = Offset(0f, size.height)
+                drawCircle(Brush.radialGradient(listOf(C.Copper.copy(alpha = .04f + .12f * glow), Color.Transparent), center = floor, radius = size.width), radius = size.width, center = floor)
+                // The mark is drawn on an 88 x 200 board, bleeds off the top and right edges and fades before the lists begin.
+                val k = size.height * .92f / 200f
+                withTransform({
+                    translate(size.width - 44f * k, -size.height * .16f)
+                    scale(k, k, Offset.Zero)
+                }) {
+                    drawPath(mark, Brush.verticalGradient(0f to Color(0xFF8FF0E6), .4f to Color(0xFF2FA79F), .66f to Color(0x332FA79F), 1f to Color.Transparent, startY = 0f, endY = 200f),
+                        alpha = (.36f + .5f * glow) * presence)
+                }
             },
         content = content
     )
 }
 
+/** Glass panel. [raised] is the top layer: denser, with a shadow. The rim is brightest on the side facing the S. */
 @Composable
-fun Glass(modifier: Modifier = Modifier, border: Color = C.Border, bg: Color = C.Card, radius: Dp = 18.dp, pad: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
+fun Glass(modifier: Modifier = Modifier, border: Color = C.Border, bg: Color = C.Card, radius: Dp = 16.dp, pad: Dp = 16.dp, raised: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(radius)
+    val rim = Brush.linearGradient(listOf(C.EdgeLit, border, Color(0x0AD6F5F2)), start = Offset(Float.POSITIVE_INFINITY, 0f), end = Offset(0f, Float.POSITIVE_INFINITY))
     Column(
-        modifier.clip(RoundedCornerShape(radius)).background(bg).border(1.dp, border, RoundedCornerShape(radius)).padding(pad),
+        (if (raised) modifier.shadow(24.dp, shape) else modifier).clip(shape).background(if (raised) Color(0xE6152A2E) else bg).border(1.dp, rim, shape).padding(pad),
         content = content
     )
 }
 
+/** A thin rule between rows inside one panel. */
 @Composable
-fun GradButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 52.dp, enabled: Boolean = true, onClick: () -> Unit) {
+fun Rule() { Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14D6F5F2))) }
+
+@Composable
+fun GradButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = 56.dp, enabled: Boolean = true, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(if (pressed) .96f else 1f, label = "press")
     Row(
-        modifier.scale(s).height(height).clip(RoundedCornerShape(14.dp))
+        modifier.scale(s).height(height).clip(RoundedCornerShape(8.dp))
             .background(if (enabled) C.grad else Brush.horizontalGradient(listOf(Color(0x33FFFFFF), Color(0x22FFFFFF))))
-            .clickable(src, null, enabled = enabled, onClick = onClick).padding(horizontal = 18.dp),
+            .clickable(src, null, enabled = enabled, onClick = onClick).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) { Icon(icon, null, tint = C.OnCyan, modifier = Modifier.size(20.dp)); Box(Modifier.size(8.dp)) }
@@ -119,7 +171,7 @@ fun GradButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
 @Composable
 fun GhostButton(text: String, modifier: Modifier = Modifier, color: Color = C.Cyan, onClick: () -> Unit) {
     Box(
-        modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, color, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, C.EdgeLit, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) { Text(text, color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
 }
@@ -127,29 +179,30 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, color: Color = C.Cy
 @Composable
 fun Pill(text: String, modifier: Modifier = Modifier, selected: Boolean = false, color: Color = C.Soft, dot: Color? = null, onClick: (() -> Unit)? = null) {
     Row(
-        modifier.height(34.dp).clip(CircleShape)
-            .background(if (selected) C.Cyan else Color(0x12FFFFFF))
-            .border(1.dp, if (selected) C.Cyan else Color(0x388CA0FF), CircleShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 14.dp),
+        modifier.height(32.dp).clip(CircleShape)
+            .background(if (selected) C.Cyan else Color(0x0FD6F5F2))
+            .border(1.dp, if (selected) C.Cyan else C.Border, CircleShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (dot != null) { Box(Modifier.size(8.dp).clip(CircleShape).background(dot)); Box(Modifier.size(7.dp)) }
+        if (dot != null) { Box(Modifier.size(8.dp).clip(CircleShape).background(dot)); Box(Modifier.size(8.dp)) }
         Text(text, color = if (selected) C.OnCyan else color, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
 fun Bar(progress: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0x1FFFFFFF))) {
-        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(6.dp).clip(CircleShape).background(C.grad))
+    Box(modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x1FFFFFFF))) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(C.grad))
     }
 }
 
-val Title = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = C.Text, letterSpacing = (-0.5).sp, lineHeight = 32.sp)
-val H2 = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.Text)
-val Eyebrow = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.CyanText, letterSpacing = 1.6.sp)
-val Body = TextStyle(fontSize = 14.sp, color = C.Soft)
-val Small = TextStyle(fontSize = 12.sp, color = C.Muted)
+val Hero = TextStyle(fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = C.Text, letterSpacing = (-1.2).sp)
+val Title = TextStyle(fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, color = C.Text, letterSpacing = (-.6).sp)
+val H2 = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, color = C.Text)
+val Lead = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = C.Soft)
+val Body = TextStyle(fontSize = 14.sp, lineHeight = 24.sp, color = C.Soft)
+val Small = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, color = C.Muted)
 
 @Composable
 fun Toggle(label: String, checked: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) {
@@ -158,25 +211,25 @@ fun Toggle(label: String, checked: Boolean, sub: String? = null, onChange: (Bool
             Text(label, style = Body)
             if (sub != null) Text(sub, style = Small)
         }
-        Box(Modifier.size(44.dp, 26.dp).clip(CircleShape).background(if (checked) C.Cyan else Color(0x2EFFFFFF)).padding(3.dp),
+        Box(Modifier.size(48.dp, 24.dp).clip(CircleShape).background(if (checked) C.Cyan else Color(0x2EFFFFFF)).padding(4.dp),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
-            Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White))
+            Box(Modifier.size(16.dp).clip(CircleShape).background(if (checked) C.OnCyan else Color.White))
         }
     }
 }
 
 @Composable
 fun Thumb(kind: String, modifier: Modifier = Modifier) {
-    val g = when (kind) {
-        "video" -> listOf(Color(0xFFF59E0B), Color(0xFFEC4899), Color(0xFF6D28D9))
-        "music" -> listOf(Color(0xFF0EA5E9), C.Cyan, Color(0xFF10B981))
-        "document" -> listOf(Color(0xFF334155), Color(0xFF1E293B))
-        "app" -> listOf(Color(0xFF34D399), Color(0xFF0E7490))
-        "archive" -> listOf(Color(0xFF6D28D9), Color(0xFFC026D3))
-        "image" -> listOf(Color(0xFF7DD3FC), Color(0xFFC7D2FE), Color(0xFFFBCFE8))
-        else -> listOf(Color(0xFFEA580C), Color(0xFFF59E0B))
+    val (tint, icon) = when (kind) {
+        "video" -> C.Copper to Icons.Outlined.Movie
+        "music" -> C.Cyan to Icons.Outlined.MusicNote
+        "document" -> C.Blue to Icons.Outlined.Description
+        "app" -> C.Green to Icons.Outlined.Apps
+        "archive" -> C.Saffron to Icons.Outlined.Archive
+        "image" -> C.Violet to Icons.Outlined.Image
+        else -> C.Soft to Icons.Outlined.Folder
     }
-    Surface(modifier, shape = RoundedCornerShape(10.dp), color = Color.Transparent, border = BorderStroke(0.dp, Color.Transparent)) {
-        Box(Modifier.fillMaxSize().background(Brush.linearGradient(g)))
+    Box(modifier.clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
     }
 }

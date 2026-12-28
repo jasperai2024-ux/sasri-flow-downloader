@@ -54,6 +54,8 @@ data class Item(
     val subs: Boolean = false,
     val trimFrom: String? = null,
     val trimTo: String? = null,
+    val session: String? = null,        // browser tab whose sign-in this download uses (see WebSession)
+    val referer: String? = null,
     val label: String = "",             // e.g. "1080p" / "MP3"
     val status: String = Status.QUEUED,
     val progress: Float = 0f,
@@ -75,6 +77,7 @@ data class Item(
         put("id", id); put("url", url); put("title", title); put("site", site); put("torrent", torrent); put("auto", auto)
         put("format", format); put("audioOnly", audioOnly); put("subs", subs)
         put("trimFrom", trimFrom); put("trimTo", trimTo); put("label", label)
+        put("session", session); put("referer", referer)
         put("status", status); put("progress", progress.toDouble()); put("done", done); put("total", total)
         put("fileName", fileName); put("mime", mime); put("uri", uri); put("error", error)
         put("createdAt", createdAt); put("finishedAt", finishedAt)
@@ -88,7 +91,7 @@ data class Item(
             return Item(
                 id = o.getString("id"), url = o.getString("url"), title = o.optString("title"),
                 site = o.optBoolean("site"), torrent = o.optBoolean("torrent"), auto = o.optBoolean("auto"), format = s("format"), audioOnly = o.optBoolean("audioOnly"),
-                subs = o.optBoolean("subs"), trimFrom = s("trimFrom"), trimTo = s("trimTo"), label = o.optString("label"),
+                subs = o.optBoolean("subs"), trimFrom = s("trimFrom"), trimTo = s("trimTo"), session = s("session"), referer = s("referer"), label = o.optString("label"),
                 status = o.optString("status", Status.QUEUED), progress = o.optDouble("progress", 0.0).toFloat(),
                 done = o.optLong("done"), total = o.optLong("total"), fileName = s("fileName"), mime = s("mime"),
                 uri = s("uri"), error = s("error"), createdAt = o.optLong("createdAt"), finishedAt = o.optLong("finishedAt"),

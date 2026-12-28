@@ -31,12 +31,23 @@ object Http {
     /** Goes through the SaSri VPN while it is on. */
     val client: OkHttpClient get() = if (Vpn.isOn) viaVpn else base
 
-    private fun req(url: String, range: String? = null): Request =
-        Request.Builder().url(url).header("User-Agent", UA).apply { if (range != null) header("Range", range) }.build()
+    /** Same connection, plus the sign-in of the browser tab the download came from. */
+    private fun clientFor(session: String?): OkHttpClient =
+        if (session == null) client else client.newBuilder().cookieJar(WebSession.Jar(session)).build()
+
+    private fun req(url: String, range: String? = null, referer: String? = null): Request =
+        Request.Builder().url(url).header("User-Agent", UA).header("Accept", "*/*").apply {
+            if (range != null) header("Range", range)
+            if (referer != null) header("Referer", referer)
+        }.build()
 
     /** Ask the server what this link is, without downloading it. */
-    fun head(url: String): Head {
-        client.newCall(req(url, "bytes=0-0")).execute().use { r ->
+    fun head(url: String, session: String? = null, referer: String? = null): Head {
+        val c = clientFor(session)
+        var first = c.newCall(req(url, "bytes=0-0", referer)).execute()
+        // Some servers refuse a partial request outright: ask again the plain way.
+        if (!first.isSuccessful && first.code != 404) { first.close(); first = c.newCall(req(url, null, referer)).execute() }
+        first.use { r ->
             if (!r.isSuccessful) throw IOException("Server answered ${r.code}")
             val mime = (r.header("Content-Type") ?: "application/octet-stream").substringBefore(';').trim()
             val cr = r.header("Content-Range")
@@ -48,25 +59,37 @@ object Http {
     }
 
     private fun nameFrom(r: Response, url: String, mime: String): String {
-        val cd = r.header("Content-Disposition")
+        return fileName(r.header("Content-Disposition"), url, mime)
+    }
+
+    fun fileName(cd: String?, url: String, mime: String): String {
         var n = cd?.let {
-            Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.let { v -> URLDecoder.decode(v, "UTF-8") }
+            Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.let { v -> runCatching { URLDecoder.decode(v, "UTF-8") }.getOrNull() }
                 ?: Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)
         }
         if (n.isNullOrBlank()) n = runCatching { URLDecoder.decode(url.substringBefore('?').substringAfterLast('/'), "UTF-8") }.getOrNull()
-        var name: String = if (n.isNullOrBlank()) "download" else n
+        return cleanName(n, mime)
+    }
+
+    fun cleanName(raw: String?, mime: String): String {
+        var name: String = if (raw.isNullOrBlank()) "download" else raw.trim()
         if (!name.contains('.')) {
             val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
             if (ext != null) name += ".$ext"
         }
-        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+        name = name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_")
+        if (name.length <= 120) return name
+        val ext = name.substringAfterLast('.', "").take(10)
+        return name.take(119 - ext.length) + "." + ext // shorten the name, never the file type
     }
 
     suspend fun download(id: String) = coroutineScope {
         var item = Downloads.get(id) ?: return@coroutineScope
         val dir = Downloads.workDir(id)
         if (item.parts.isEmpty() || item.fileName == null) {
-            val h = head(item.url)
+            val h = head(item.url, item.session, item.referer)
+            if (item.session != null && h.isPage && item.mime?.contains("html") != true)
+                throw IOException("The site asked for a sign-in or the link expired. Open the page and tap the file again.")
             val n = if (h.ranges && h.size > 2_000_000) minOf(Prefs.connections, (h.size / 1_000_000).toInt()).coerceAtLeast(1) else 1
             val parts = if (h.size > 0 && h.ranges) {
                 val chunk = h.size / n
@@ -82,6 +105,7 @@ object Http {
         val parts = item.parts
         val doneArr = AtomicLongArray(parts.size).also { a -> parts.forEachIndexed { i, p -> a.set(i, p.done) } }
         val total = item.total
+        val http = clientFor(item.session)
         if (total > 0 && parts.size > 1) RandomAccessFile(file, "rw").use { if (it.length() != total) it.setLength(total) }
 
         // progress ticker
@@ -113,7 +137,7 @@ object Http {
                         if (p.end >= 0 && from > p.end) break
                         try {
                             val range = if (p.end >= 0 && parts.size > 1) "bytes=$from-${p.end}" else if (from > 0) "bytes=$from-" else null
-                            client.newCall(req(item.url, range)).execute().use { r ->
+                            http.newCall(req(item.url, range, item.referer)).execute().use { r ->
                                 if (!r.isSuccessful) throw IOException("Server answered ${r.code}")
                                 if (from > 0 && r.code != 206) { doneArr.set(i, 0) } // server ignored range: restart part
                                 RandomAccessFile(file, "rw").use { raf ->

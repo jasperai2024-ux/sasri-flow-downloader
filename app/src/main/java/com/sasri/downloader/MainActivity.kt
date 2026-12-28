@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,7 @@ import com.sasri.downloader.ui.SaSriTheme
 import com.sasri.downloader.ui.SaveSheet
 import com.sasri.downloader.ui.SettingsScreen
 import com.sasri.downloader.ui.VpnScreen
+import com.sasri.downloader.ui.WebFileSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -77,6 +79,8 @@ object Ui {
     val sheetUrl = MutableStateFlow<String?>(null)     // open the "Save this" sheet for a link
     val linkField = MutableStateFlow("")               // Home paste box
     val browserUrl = MutableStateFlow<String?>(null)   // open a page in the browser
+    val sheetWeb = MutableStateFlow<Pair<String, String?>?>(null) // tab sign-in and page address, when the sheet is for a browser page
+    val webFile = MutableStateFlow<com.sasri.downloader.ui.WebFile?>(null) // a file tapped in the browser
     val sniffed = MutableStateFlow<List<String>>(emptyList())
 }
 
@@ -123,12 +127,20 @@ fun Root() {
     LaunchedEffect(Unit) { Ui.tab.collect { tab = it } }
     var sheet by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { Ui.sheetUrl.collect { sheet = it } }
+    val webFile by Ui.webFile.collectAsState()
 
     BackHandler(enabled = tab != Tab.Home && tab != Tab.Browser) { Ui.tab.value = Tab.Home }
 
-    Backdrop {
+    // The light follows the work: brighter while files come in, brighter still when they come in fast.
+    val items by com.sasri.downloader.engine.Downloads.items.collectAsState()
+    val running = items.filter { it.status == com.sasri.downloader.engine.Status.RUNNING }
+    val lit = if (running.isEmpty()) .5f else (.7f + running.sumOf { it.speed } / 1048576f / 40f).coerceAtMost(1f)
+    val hue = when (tab) { Tab.Home -> C.Cyan; Tab.Browser -> C.Blue; Tab.Library -> C.Saffron; Tab.Vpn -> C.Green; Tab.Settings -> C.Copper }
+
+    Backdrop(hue = hue, lit = lit, hero = tab == Tab.Home) {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
+            // Home runs edge to edge under the status bar; it adds that inset inside its own scroll.
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (tab == Tab.Home) Modifier else Modifier.statusBarsPadding())) {
                 when (tab) {
                     Tab.Home -> HomeScreen()
                     Tab.Browser -> BrowserScreen()
@@ -139,7 +151,8 @@ fun Root() {
             }
             BottomBar(tab)
         }
-        sheet?.let { url -> SaveSheet(url) { Ui.sheetUrl.value = null } }
+        sheet?.let { url -> SaveSheet(url) { Ui.sheetUrl.value = null; Ui.sheetWeb.value = null } }
+        webFile?.let { f -> WebFileSheet(f) { Ui.webFile.value = null } }
         AnimatedVisibility(splash, exit = fadeOut(tween(350))) { Splash { splash = false } }
     }
 }
@@ -156,23 +169,22 @@ fun Splash(done: () -> Unit) {
     Backdrop(Modifier.clickable(enabled = false) {}) {
         Image(painterResource(R.drawable.logo_full), "SaSri Flow Downloader",
             Modifier.align(Alignment.Center).width(260.dp).scale(s.value).alpha(a.value))
-        Text("Version 2.0", color = C.Muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp))
     }
 }
 
 @Composable
 fun BottomBar(tab: Tab) {
     Row(
-        Modifier.fillMaxWidth().background(Color(0xEB090D2E)).navigationBarsPadding().height(68.dp),
+        Modifier.fillMaxWidth().background(Color(0xD90A1517)).navigationBarsPadding().height(72.dp),
         horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically
     ) {
         NavItem("Home", Icons.Outlined.Home, tab == Tab.Home || tab == Tab.Settings) { Ui.tab.value = Tab.Home }
         NavItem("Browser", Icons.Outlined.Public, tab == Tab.Browser) { Ui.tab.value = Tab.Browser }
         Box(
-            Modifier.offset(y = (-14).dp).size(58.dp).clip(CircleShape).background(C.grad).border(4.dp, C.Navy, CircleShape)
+            Modifier.offset(y = (-16).dp).size(56.dp).clip(CircleShape).background(C.grad).border(4.dp, C.Navy, CircleShape)
                 .clickable { Ui.tab.value = Tab.Home; Ui.linkField.value.takeIf { it.isNotBlank() }?.let { Ui.sheetUrl.value = it } },
             contentAlignment = Alignment.Center
-        ) { Icon(Icons.Rounded.Add, "Add download", tint = C.OnCyan, modifier = Modifier.size(28.dp)) }
+        ) { Icon(Icons.Rounded.Add, "Add download", tint = C.OnCyan, modifier = Modifier.size(24.dp)) }
         NavItem("Library", Icons.Outlined.Layers, tab == Tab.Library) { Ui.tab.value = Tab.Library }
         NavItem("VPN", Icons.Outlined.Shield, tab == Tab.Vpn) { Ui.tab.value = Tab.Vpn }
     }
@@ -180,8 +192,8 @@ fun BottomBar(tab: Tab) {
 
 @Composable
 fun NavItem(label: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(64.dp).clip(CircleShape).clickable(onClick = onClick).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = if (active) C.CyanText else C.Muted, modifier = Modifier.size(22.dp))
-        Text(label, color = if (active) C.CyanText else C.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.width(64.dp).clip(CircleShape).clickable(onClick = onClick).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, label, tint = if (active) C.CyanText else C.Muted, modifier = Modifier.size(24.dp))
+        Text(label, color = if (active) C.CyanText else C.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

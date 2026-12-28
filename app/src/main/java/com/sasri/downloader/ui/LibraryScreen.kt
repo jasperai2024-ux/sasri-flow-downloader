@@ -84,24 +84,22 @@ fun LibraryScreen() {
     val shown = saved.filter { (filter == "all" || it.kind == filter) && (q.isBlank() || (it.fileName ?: it.title).contains(q, true) || it.url.contains(q, true)) }
     val fmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
 
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            Text("LIBRARY", style = Eyebrow)
-            Spacer(Modifier.height(6.dp))
-            Text("Everything you saved", style = Title.copy(fontSize = 26.sp))
-            Spacer(Modifier.height(14.dp))
+            Text("Everything you saved", style = Title)
+            Spacer(Modifier.height(16.dp))
             Row(
-                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x99080C28)).border(1.dp, Color(0x4DA0AFFF), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
+                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(C.Field).border(1.dp, C.Border, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Outlined.Search, null, tint = C.Muted, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
                     if (q.isEmpty()) Text("Search by name or site", color = C.Muted, fontSize = 14.sp)
                     BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = C.Text, fontSize = 14.sp), cursorBrush = SolidColor(C.Cyan), modifier = Modifier.fillMaxWidth())
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 kinds.forEach { (k, label) ->
                     val n = if (k == "all") saved.size else saved.count { it.kind == k }
@@ -113,16 +111,16 @@ fun LibraryScreen() {
             Glass { Text(if (saved.isEmpty()) "Nothing saved yet. Paste a link on Home or find a video in the Browser." else "No files match.", style = Body) }
         }
         items(shown, key = { it.id }) { it ->
-            Glass(pad = 12.dp, modifier = Modifier.clickable { openItem(ctx, it) }) {
+            Glass(pad = 16.dp, modifier = Modifier.clickable { openItem(ctx, it) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Thumb(it.kind, Modifier.size(64.dp, 46.dp))
-                    Spacer(Modifier.width(12.dp))
+                    Thumb(it.kind, Modifier.size(48.dp))
+                    Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(it.fileName ?: it.title, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(listOf(it.label, fmtSize(it.total), fmt.format(Date(it.finishedAt))).filter { s -> s.isNotBlank() }.joinToString(" · "), style = Small)
                     }
-                    Icon(Icons.Outlined.Share, "Share", tint = C.Soft, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { shareItem(ctx, it) }.padding(10.dp))
-                    Icon(Icons.Outlined.Delete, "Delete", tint = C.Soft, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { toDelete = it }.padding(10.dp))
+                    Icon(Icons.Outlined.Share, "Share", tint = C.Soft, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { shareItem(ctx, it) }.padding(12.dp))
+                    Icon(Icons.Outlined.Delete, "Delete", tint = C.Soft, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable { toDelete = it }.padding(12.dp))
                 }
             }
         }

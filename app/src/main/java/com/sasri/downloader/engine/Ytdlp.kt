@@ -22,13 +22,13 @@ object Ytdlp {
     private val fileExt = Regex("\\.(mp4|m4v|mkv|webm|mov|mp3|m4a|aac|flac|wav|ogg|opus|zip|rar|7z|apk|pdf|iso|exe|dmg|jpg|jpeg|png|gif|epub|docx?|xlsx?|pptx?|torrent)$", RegexOption.IGNORE_CASE)
 
     /** Work out what a link is: a plain file, a video page, or a playlist. */
-    suspend fun probe(url: String): Probe {
+    suspend fun probe(url: String, session: String? = null, referer: String? = null): Probe {
         val clean = url.trim()
         val path = clean.substringBefore('?').substringBefore('#')
         if (fileExt.containsMatchIn(path)) {
-            runCatching { return Probe.Direct(Http.head(clean), clean) }
+            runCatching { return Probe.Direct(Http.head(clean, session, referer), clean) }
         } else {
-            runCatching { Http.head(clean) }.getOrNull()?.let { if (!it.isPage) return Probe.Direct(it, clean) }
+            runCatching { Http.head(clean, session, referer) }.getOrNull()?.let { if (!it.isPage) return Probe.Direct(it, clean) }
         }
         if (!App.engineReady.value) {
             App.engineError.value?.let { return Probe.Failed(it) }

@@ -61,6 +61,7 @@ import com.sasri.downloader.engine.Prefs
 import com.sasri.downloader.engine.Probe
 import com.sasri.downloader.engine.Ytdlp
 import com.sasri.downloader.engine.fmtSize
+import com.sasri.downloader.engine.kindOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -69,7 +70,8 @@ import kotlinx.coroutines.withContext
 fun SaveSheet(url: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
     var probe by remember(url) { mutableStateOf<Probe?>(null) }
-    LaunchedEffect(url) { probe = withContext(Dispatchers.IO) { Ytdlp.probe(url) } }
+    val web = remember(url) { Ui.sheetWeb.value }
+    LaunchedEffect(url) { probe = withContext(Dispatchers.IO) { Ytdlp.probe(url, web?.first, web?.second) } }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun added(n: Int) {
@@ -80,23 +82,23 @@ fun SaveSheet(url: String, onClose: () -> Unit) {
     }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = state, containerColor = C.Panel, contentColor = C.Text,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
             when (val p = probe) {
                 null -> Row(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = C.Cyan, modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
-                    Spacer(Modifier.width(14.dp)); Text("Looking at the link…", style = Body)
+                    Spacer(Modifier.width(16.dp)); Text("Looking at the link…", style = Body)
                 }
                 is Probe.Direct -> {
                     Header("File found", p.head.mime)
                     Glass(Modifier.fillMaxWidth()) {
-                        Text(p.head.fileName, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(p.head.fileName, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(if (p.head.size > 0) fmtSize(p.head.size) else "Size unknown", style = Small)
                         if (p.head.ranges) Text("Fast download: split into up to ${Prefs.connections} parts", style = Small.copy(color = C.Mint))
                     }
                     Spacer(Modifier.height(16.dp))
                     GradButton("Download${if (p.head.size > 0) " · " + fmtSize(p.head.size) else ""}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download) {
-                        Downloads.add(Item(url = p.url, title = p.head.fileName, fileName = p.head.fileName, mime = p.head.mime, total = p.head.size, label = fmtSize(p.head.size)))
+                        Downloads.add(Item(url = p.url, title = p.head.fileName, fileName = p.head.fileName, mime = p.head.mime, total = p.head.size, label = fmtSize(p.head.size), session = web?.first, referer = web?.second))
                         added(1)
                     }
                 }
@@ -107,11 +109,13 @@ fun SaveSheet(url: String, onClose: () -> Unit) {
                     Text(p.message, style = Body)
                     val found = Ui.sniffed.value
                     if (found.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp)); Text("Media files seen on this page", style = H2.copy(fontSize = 15.sp)); Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(16.dp)); Text("Media files seen on this page", style = H2); Spacer(Modifier.height(8.dp))
                         found.forEach { f ->
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(f.substringBefore('?').substringAfterLast('/'), style = Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                GhostButton("Save") { Downloads.add(Item(url = f, title = f.substringBefore('?').substringAfterLast('/'))); added(1) }
+                                GhostButton("Save") { // An .m3u8 is only a list of pieces: the video engine has to join them.
+                                    val stream = f.substringBefore('?').endsWith(".m3u8", true)
+                                    Downloads.add(Item(url = f, title = f.substringBefore('?').substringAfterLast('/'), site = stream, session = web?.first, referer = web?.second)); added(1) }
                             }
                         }
                     }
@@ -119,19 +123,42 @@ fun SaveSheet(url: String, onClose: () -> Unit) {
                     GhostButton("Close", Modifier.fillMaxWidth()) { onClose() }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text("Save only what you own or have permission to keep.", style = Small, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** "Save this file?" for a file tapped in the browser. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WebFileSheet(f: WebFile, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Panel, contentColor = C.Text,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Thumb(kindOf(f.mime, f.name), Modifier.size(48.dp))
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, style = H2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (f.size > 0) fmtSize(f.size) else "Size unknown", style = Small)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            GradButton("Download", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download) { f.start(); onClose() }
+            Spacer(Modifier.height(16.dp))
+            Text("Saves to Downloads › SaSri. Save only what you own or have permission to keep.", style = Small)
         }
     }
 }
 
 @Composable
 private fun Header(title: String, sub: String?) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(C.Cyan), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Download, null, tint = C.OnCyan, modifier = Modifier.size(22.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 16.dp)) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(16.dp)).background(C.Cyan), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Download, null, tint = C.OnCyan, modifier = Modifier.size(24.dp))
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(16.dp))
         Column { Text(title, style = H2); if (sub != null) Text(sub, style = Small) }
     }
 }
@@ -139,14 +166,14 @@ private fun Header(title: String, sub: String?) {
 @Composable
 private fun Radio(selected: Boolean, label: String, right: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x1A22D3EE) else Color.Transparent)
-            .border(1.dp, if (selected) C.Cyan else Color(0x388CA0FF), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Color(0x1F4FD1C5) else Color.Transparent)
+            .border(1.dp, if (selected) C.Cyan else C.Border, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(18.dp).clip(CircleShape).border(if (selected) 5.dp else 2.dp, if (selected) C.Cyan else C.Muted, CircleShape))
-        Spacer(Modifier.width(12.dp))
+        Box(Modifier.size(16.dp).clip(CircleShape).border(if (selected) 5.dp else 2.dp, if (selected) C.Cyan else C.Muted, CircleShape))
+        Spacer(Modifier.width(16.dp))
         Text(label, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Text(right, style = Small)
     }
@@ -165,13 +192,13 @@ private fun VideoPart(p: Probe.Video, done: () -> Unit) {
     var from by remember { mutableStateOf("0:00") }
     var to by remember { mutableStateOf("0:30") }
     Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
-            Box(Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x22FFFFFF))) {
-                if (p.thumb != null) AsyncImage(p.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(54.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 16.dp)) {
+            Box(Modifier.size(96.dp, 56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x22FFFFFF))) {
+                if (p.thumb != null) AsyncImage(p.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(56.dp))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(p.title, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(p.title, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(listOf(p.site, if (p.duration > 0) "%d:%02d".format(p.duration / 60, p.duration % 60) else "").filter { it.isNotBlank() }.joinToString(" · "), style = Small)
             }
         }
@@ -180,13 +207,13 @@ private fun VideoPart(p: Probe.Video, done: () -> Unit) {
                 Radio(pick == o, o.label + if (o == initial && !o.audioOnly) "  · your usual" else "", if (o.size > 0) "≈ " + fmtSize(o.size) else "") { pick = o }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         if (p.hasSubs && !pick.audioOnly) Toggle("Subtitles", subs, "Adds ${Prefs.subsLang} subtitles when available") { subs = it }
         Toggle("Trim a clip", trim, "Save only part of the video") { trim = it }
-        if (trim) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (trim) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TimeBox("From", from) { from = it }; TimeBox("To", to) { to = it }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         GradButton("Download${if (pick.size > 0 && !trim) " · ≈ " + fmtSize(pick.size) else ""}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download) {
             Downloads.add(Item(url = p.url, title = p.title, site = true, format = pick.format, audioOnly = pick.audioOnly, subs = subs,
                 trimFrom = if (trim) from else null, trimTo = if (trim) to else null, label = pick.label.substringBefore(" ·").let { if (pick.audioOnly) "MP3" else it }, total = pick.size))
@@ -197,9 +224,9 @@ private fun VideoPart(p: Probe.Video, done: () -> Unit) {
 
 @Composable
 private fun TimeBox(label: String, value: String, onChange: (String) -> Unit) {
-    Row(Modifier.width(150.dp).height(44.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, C.Border, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = Small); Spacer(Modifier.width(10.dp))
-        BasicTextField(value, onChange, singleLine = true, textStyle = TextStyle(color = C.Text, fontSize = 15.sp), cursorBrush = SolidColor(C.Cyan))
+    Row(Modifier.width(150.dp).height(48.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, C.Border, RoundedCornerShape(8.dp)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Small); Spacer(Modifier.width(8.dp))
+        BasicTextField(value, onChange, singleLine = true, textStyle = TextStyle(color = C.Text, fontSize = 16.sp), cursorBrush = SolidColor(C.Cyan))
     }
 }
 
@@ -211,23 +238,23 @@ private fun PlaylistPart(p: Probe.Playlist, done: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(0 to "Best", 1080 to "1080p", 720 to "720p", -1 to "MP3").forEach { (v, l) -> Pill(l, selected = q == v, onClick = { q = v }) }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${picked.count { it }} selected", style = Body, modifier = Modifier.weight(1f))
         Text(if (picked.all { it }) "Clear all" else "Select all", color = C.CyanText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
             modifier = Modifier.clickable { val v = !picked.all { it }; for (i in picked.indices) picked[i] = v })
     }
-    LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(p.entries) { i, e ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { picked[i] = !picked[i] }.padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(if (picked[i]) C.Cyan else Color.Transparent).border(2.dp, if (picked[i]) C.Cyan else C.Muted, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                    if (picked[i]) Text("✓", color = C.OnCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { picked[i] = !picked[i] }.padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(if (picked[i]) C.Cyan else Color.Transparent).border(2.dp, if (picked[i]) C.Cyan else C.Muted, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                    if (picked[i]) Text("✓", color = C.OnCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(16.dp))
                 Text("${i + 1}. ${e.title}", style = Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
         }
     }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(16.dp))
     val n = picked.count { it }
     GradButton("Download $n ${if (n == 1) "video" else "videos"}", Modifier.fillMaxWidth(), icon = Icons.Outlined.Download, enabled = n > 0) {
         val fmt = if (q > 0) "bv*[height<=$q]+ba/b[height<=$q]/b" else "bv*+ba/b"

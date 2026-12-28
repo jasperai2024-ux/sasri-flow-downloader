@@ -1,5 +1,6 @@
 package com.sasri.downloader.ui
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import android.content.ClipboardManager
 import android.os.Environment
 import android.os.StatFs
@@ -80,7 +81,7 @@ fun HomeScreen() {
 
     fun go() { val u = link.trim(); if (u.isNotEmpty()) Ui.sheetUrl.value = if (u.startsWith("http")) u else "https://$u" }
 
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 24.dp).padding(top = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.logo_compact), "SaSri", Modifier.height(32.dp))
             Spacer(Modifier.weight(1f))
@@ -88,38 +89,40 @@ fun HomeScreen() {
             Pill(when (vpn) { Vpn.State.ON -> "VPN on"; Vpn.State.CONNECTING -> "VPN…"; else -> "VPN off" },
                 dot = when (vpn) { Vpn.State.ON -> C.Green; Vpn.State.CONNECTING -> C.Violet; else -> C.Muted },
                 color = if (vpn == Vpn.State.ON) C.Mint else C.Soft, onClick = { Ui.tab.value = Tab.Vpn })
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Color(0x2EFFFFFF), CircleShape).clickable { Ui.tab.value = Tab.Settings }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Settings, "Settings", tint = C.Text, modifier = Modifier.size(20.dp))
             }
         }
-        Column {
-            Text("Your files.\nOne tap away.", style = Title)
-            Spacer(Modifier.height(6.dp))
-            Text("Links, videos, playlists and sound, in one place.", style = Body.copy(color = C.Muted))
+        Column(Modifier.padding(top = 64.dp)) {
+            Text("Your files.\nOne tap away.", style = Hero)
+            Spacer(Modifier.height(8.dp))
+            Text("Links, videos, playlists and sound, in one place.", style = Lead)
         }
         NewDownloadCard()
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stat("${items.count { it.status == Status.RUNNING }}", "Downloading", Modifier.weight(1f))
-            Stat("${saved.size}", "Saved files", Modifier.weight(1f))
-            Stat(fmtSize(free).replace(".00", ""), "Free space", Modifier.weight(1f))
-        }
         if (active.isNotEmpty()) {
             Text("In progress", style = H2)
-            active.forEach { ActiveRow(it) }
+            Glass(pad = 0.dp) { active.forEachIndexed { n, it -> if (n > 0) Rule(); ActiveRow(it) } }
         }
         if (saved.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Recently saved", style = H2, modifier = Modifier.weight(1f))
                 Text("View library", color = C.CyanText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clickable { Ui.tab.value = Tab.Library })
             }
-            saved.sortedByDescending { it.finishedAt }.take(3).forEach { SavedRow(it) }
+            Glass(pad = 0.dp) { saved.sortedByDescending { it.finishedAt }.take(4).forEachIndexed { n, it -> if (n > 0) Rule(); SavedRow(it) } }
         }
         if (items.isEmpty()) {
-            Glass(bg = Color(0x1FA78BFA), border = Color(0x59A78BFA)) {
-                Text("Tip", style = H2.copy(fontSize = 15.sp))
+            Glass {
+                Text("Nothing here yet", style = Lead.copy(color = C.Text, fontWeight = FontWeight.SemiBold))
                 Spacer(Modifier.height(4.dp))
-                Text("Copy a link in any app and come back: SaSri pastes it for you. You can also share a link straight to SaSri, or open the Browser tab to find videos.", style = Body)
+                Text("Copy a link in any app and come back: SaSri pastes it for you. You can also share a link straight to SaSri, or open the Browser tab and tap any file.", style = Body)
+            }
+        }
+        Glass(pad = 0.dp) {
+            Row {
+                Stat("${items.count { it.status == Status.RUNNING }}", "Downloading", Modifier.weight(1f))
+                Stat("${saved.size}", "Saved files", Modifier.weight(1f))
+                Stat(fmtSize(free).replace(".00", ""), "Free space", Modifier.weight(1f))
             }
         }
         Text("Download only what you own or have permission to save. Private and copy-protected videos are not supported.", style = Small)
@@ -128,19 +131,19 @@ fun HomeScreen() {
 
 @Composable
 fun Stat(value: String, label: String, modifier: Modifier) {
-    Glass(modifier, pad = 14.dp) {
-        Text(value, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    Column(modifier.padding(16.dp)) {
+        Text(value, style = H2, maxLines = 1)
         Text(label, style = Small, maxLines = 1)
     }
 }
 
 @Composable
 fun ActiveRow(it: Item) {
-    Glass(pad = 12.dp) {
+    Box(Modifier.fillMaxWidth().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(it.kind, Modifier.size(56.dp, 40.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Thumb(it.kind, Modifier.size(40.dp))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(it.title, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Bar(it.progress)
                 val line = when (it.status) {
@@ -158,7 +161,7 @@ fun ActiveRow(it: Item) {
                 Status.FAILED -> RoundIcon(Icons.Outlined.Refresh, "Try again") { Downloads.resume(it.id) }
                 else -> RoundIcon(Icons.Outlined.PlayArrow, "Resume") { Downloads.resume(it.id) }
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             RoundIcon(Icons.Outlined.Close, "Cancel") { Downloads.remove(it.id, false) }
         }
     }
@@ -166,7 +169,7 @@ fun ActiveRow(it: Item) {
 
 @Composable
 fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(12.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x14D6F5F2)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = C.Text, modifier = Modifier.size(20.dp))
     }
 }
@@ -174,16 +177,13 @@ fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 fun SavedRow(it: Item) {
     val ctx = LocalContext.current
-    Glass(pad = 12.dp, modifier = Modifier.clickable { openItem(ctx, it) }) {
+    Box(Modifier.fillMaxWidth().clickable { openItem(ctx, it) }.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(it.kind, Modifier.size(56.dp, 40.dp))
-            Spacer(Modifier.width(12.dp))
+            Thumb(it.kind, Modifier.size(40.dp))
+            Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(it.fileName ?: it.title, color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${it.fileName?.substringAfterLast('.', "")?.uppercase() ?: ""} · ${fmtSize(it.total)}", style = Small)
-            }
-            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF065F46)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                Text("✓ Saved", color = Color(0xFFD1FAE5), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
