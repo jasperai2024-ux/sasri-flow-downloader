@@ -30,27 +30,27 @@ jobs:
           SASRI_KEY_PASSWORD: ${{ secrets.SASRI_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          gradle :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+          gradle :app:assembleRelease -PsideBySide --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Save error log
         if: failure()
         run: |
-          cd "$RUNNER_TEMP" && mkdir logrepo && cd logrepo && git init -q -b flow-ci-log-android
+          cd "$RUNNER_TEMP" && mkdir logrepo && cd logrepo && git init -q -b flow-ci-log-android-fix
           tail -c 60000 ../build.log > build.log
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm log
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-ci-log-android
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-ci-log-android-fix
       - run: |
           mkdir out
           if [ -n "$APK_TEMP_KEY" ]; then N=SaSri-Flow-Downloader-2.0.0-tempkey.apk; else N=SaSri-Flow-Downloader-2.0.0.apk; fi
-          N=${N/2.0.0/2.0.1}; cp app/build/outputs/apk/release/app-release.apk "out/$N"
+          N=${N/2.0.0/2.0.2}; cp app/build/outputs/apk/release/app-release.apk "out/$N"
           ls -la out
       - name: Publish android build
         run: |
           cd out
           for f in *; do if [ $(stat -c%s "$f") -gt 90000000 ]; then split -b 90m "$f" "$f.part-"; rm "$f"; fi; done
           ls -la
-          git init -q -b flow-builds-android
+          git init -q -b flow-builds-android-fix
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "build ${{ github.run_number }}"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds-android
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-builds-android-fix
 
   mac:
     if: "contains(github.event.head_commit.message, '[mac]') || contains(github.event.head_commit.message, '[mac-only]')"
@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          mkdir st && cd st && git init -q -b flow-status
+          mkdir st && cd st && git init -q -b flow-status-fix
           printf 'run=%s\nandroid=%s\nmac=%s\n' "${{ github.run_number }}" "${{ needs.android.result }}" "${{ needs.mac.result }}" > status.txt
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm status
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-status
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flow-status-fix

@@ -13,8 +13,8 @@ const MEDIA = /\.(mp4|webm|m4v|mov|m3u8|mp3|m4a)(\?|$)/i;
 // ---------- window ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 1340, height: 880, minWidth: 1080, minHeight: 700, backgroundColor: '#0C0F33', show: false,
-    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 }, title: 'SaSri Flow Downloader',
+    width: 1340, height: 880, minWidth: 1080, minHeight: 700, backgroundColor: '#081012', show: false,
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#C9D8D6', height: 40 } } : { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } }), title: 'SaSri Flow Downloader',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true, contextIsolation: true, sandbox: false },
   });
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
@@ -134,7 +134,8 @@ app.on('web-contents-created', (_e, wc) => {
 const vpn = { state: 'off', progress: 0, message: '', since: 0, proc: null };
 function vpnEmit() { send('vpn', { state: vpn.state, progress: vpn.progress, message: vpn.message, since: vpn.since }); }
 const torDir = () => path.join(app.getPath('userData'), 'bin', 'tor');
-const torBin = () => path.join(torDir(), 'tor', 'tor');
+const WIN = process.platform === 'win32';
+const torBin = () => path.join(torDir(), 'tor', WIN ? 'tor.exe' : 'tor');
 
 async function ensureTor() {
   if (fs.existsSync(torBin())) return;
@@ -145,15 +146,15 @@ async function ensureTor() {
   const versions = [...new Set([...list.matchAll(/href="(\d+\.\d+(?:\.\d+)?)\/"/g)].map(m => m[1]))].sort(cmp);
   let ok = false;
   for (const v of versions.slice(0, 4)) {
-    const url = `https://dist.torproject.org/torbrowser/${v}/tor-expert-bundle-macos-${arch}-${v}.tar.gz`;
+    const url = `https://dist.torproject.org/torbrowser/${v}/tor-expert-bundle-${WIN ? 'windows-x86_64' : 'macos-' + arch}-${v}.tar.gz`;
     const res = await fetch(url);
     if (!res.ok) continue;
     fs.mkdirSync(torDir(), { recursive: true });
     const tgz = path.join(torDir(), 'tor.tar.gz');
     fs.writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
-    await new Promise((r, j) => execFile('/usr/bin/tar', ['-xzf', tgz, '-C', torDir()], e => e ? j(e) : r()));
+    await new Promise((r, j) => execFile(WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar', ['-xzf', tgz, '-C', torDir()], e => e ? j(e) : r()));
     fs.rmSync(tgz, { force: true });
-    await new Promise(r => execFile('/usr/bin/xattr', ['-cr', torDir()], () => r()));
+    if (!WIN) await new Promise(r => execFile('/usr/bin/xattr', ['-cr', torDir()], () => r()));
     ok = fs.existsSync(torBin());
     if (ok) { fs.chmodSync(torBin(), 0o755); break; }
   }
@@ -267,8 +268,17 @@ ipcMain.handle('version', () => app.getVersion());
 app.setAsDefaultProtocolClient('magnet');
 const whenReady = f => app.isReady() ? setTimeout(f, 50) : app.once('ready', () => setTimeout(f, 1500));
 app.on('open-url', (e, url) => { e.preventDefault(); if (url.startsWith('magnet:')) whenReady(() => addMagnet(url)); });
-app.on('open-file', (e, file) => {
-  e.preventDefault();
+app.on('open-file', (e, file) => { e.preventDefault(); openTorrentFile(file); });
+// Windows passes links and files as command-line arguments, to the copy that is already open if there is one.
+if (process.platform === 'win32') {
+  const fromArgs = argv => argv.slice(1).forEach(a => { if (a.startsWith('magnet:')) whenReady(() => addMagnet(a)); else if (/\.torrent$/i.test(a) && fs.existsSync(a)) openTorrentFile(a); });
+  if (!app.requestSingleInstanceLock()) app.quit();
+  else {
+    fromArgs(process.argv);
+    app.on('second-instance', (_e, argv) => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } fromArgs(argv); });
+  }
+}
+function openTorrentFile(file) {
   if (!file.endsWith('.torrent')) return;
   const run = () => {
     const dir = path.join(app.getPath('userData'), 'torrents'); fs.mkdirSync(dir, { recursive: true });
@@ -276,4 +286,4 @@ app.on('open-file', (e, file) => {
     engine.add({ url: dest, title: path.basename(file, '.torrent'), torrent: true, label: 'Torrent' });
   };
   whenReady(run);
-});
+}

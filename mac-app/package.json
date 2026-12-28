@@ -1,7 +1,7 @@
 {
   "name": "sasri-flow-downloader",
   "productName": "SaSri Flow Downloader",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Download links, videos, playlists and torrents. Browse privately.",
   "main": "main.js",
   "author": "SaSri",

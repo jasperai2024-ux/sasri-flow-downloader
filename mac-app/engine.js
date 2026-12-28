@@ -332,9 +332,10 @@ async function finish(src, name) {
 }
 
 // ---------- video sites (yt-dlp + ffmpeg) ----------
-function toolName(n) { return n; }
-function ytdlpPath() { return path.join(binDir, 'yt-dlp'); }
-function ffmpegPath() { return path.join(binDir, 'ffmpeg'); }
+const WIN = process.platform === 'win32';
+function toolName(n) { return WIN ? n + '.exe' : n; }
+function ytdlpPath() { return path.join(binDir, toolName('yt-dlp')); }
+function ffmpegPath() { return path.join(binDir, toolName('ffmpeg')); }
 
 async function downloadTo(url, dest) {
   const res = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': UA } });
@@ -350,15 +351,23 @@ function run(cmd, args) {
 
 /** The video engine is fetched on first use (keeps the app small and always current). */
 function ensureTools() {
-  if (fs.existsSync(ytdlpPath()) && (process.platform !== 'darwin' || fs.existsSync(ffmpegPath()))) {
+  if (fs.existsSync(ytdlpPath()) && (process.platform === 'linux' || fs.existsSync(ffmpegPath()))) {
     tools = { state: 'ready', message: '' }; return Promise.resolve();
   }
   if (toolsPromise) return toolsPromise;
   tools = { state: 'installing', message: 'Setting up the video engine (first time only)…' }; emit();
   toolsPromise = (async () => {
     const mac = process.platform === 'darwin';
-    await downloadTo(`https://github.com/yt-dlp/yt-dlp/releases/latest/download/${mac ? 'yt-dlp_macos' : 'yt-dlp_linux'}`, ytdlpPath());
+    await downloadTo(`https://github.com/yt-dlp/yt-dlp/releases/latest/download/${mac ? 'yt-dlp_macos' : WIN ? 'yt-dlp.exe' : 'yt-dlp_linux'}`, ytdlpPath());
     await fsp.chmod(ytdlpPath(), 0o755);
+    if (WIN) {
+      const zip = path.join(binDir, 'ffmpeg.zip');
+      await downloadTo('https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip', zip);
+      // tar.exe ships with Windows 10 and 11 and reads zip files
+      await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', binDir, '--strip-components=2', '*/bin/ffmpeg.exe', '*/bin/ffprobe.exe']);
+      await fsp.rm(zip, { force: true });
+      if (!fs.existsSync(ffmpegPath())) throw new Error('ffmpeg is missing');
+    }
     if (mac) {
       for (const t of ['ffmpeg', 'ffprobe']) {
         const zip = path.join(binDir, t + '.zip');

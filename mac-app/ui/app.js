@@ -1,4 +1,5 @@
 'use strict';
+document.body.dataset.os = window.sasri.platform;
 const S = window.sasri;
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

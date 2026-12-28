@@ -299,7 +299,7 @@ object Downloads {
             val dir = File(ctx.getExternalFilesDir(null), "SaSri" + (if (sub.isNotBlank()) "/$sub" else "")).apply { mkdirs() }
             val dest = File(dir, name)
             if (!file.renameTo(dest)) { file.copyTo(dest, true); file.delete() }
-            return FileProvider.getUriForFile(ctx, "com.sasri.downloader.files", dest).toString()
+            return FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", dest).toString()
         }
     }
 

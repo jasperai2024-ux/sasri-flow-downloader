@@ -9,7 +9,11 @@ android {
     defaultConfig {
         applicationId = "com.sasri.downloader"
         minSdk = 26; targetSdk = 35
-        versionCode = 201; versionName = "2.0.1"
+        versionCode = 202; versionName = "2.0.2"
+        // -PsideBySide installs as its own app next to an existing SaSri Flow, so nothing is replaced.
+        val side = project.hasProperty("sideBySide")
+        if (side) applicationIdSuffix = ".v202"
+        manifestPlaceholders["appLabel"] = if (side) "SaSri Flow 2.0.2" else "SaSri Flow"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {

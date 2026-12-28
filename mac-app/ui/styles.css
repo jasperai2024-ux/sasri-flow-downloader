@@ -105,6 +105,9 @@ textarea:focus{border-color:var(--hue)}
 .sw::after{content:"";position:absolute;top:4px;left:4px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .2s}
 .sw.on{background:var(--hue)}.sw.on::after{left:28px;background:var(--on)}
 
+/* Windows draws its minimise, maximise and close buttons over the top right corner */
+body[data-os=win32] .hero .bar-top,body[data-os=win32] .tabs{padding-right:144px}
+
 /* ---------- home ---------- */
 .hero{min-height:min(560px,64vh);padding:var(--s3) var(--s6) var(--s5);display:flex;flex-direction:column}
 .hero .bar-top{display:flex;justify-content:flex-end;-webkit-app-region:drag}.hero .bar-top>*{-webkit-app-region:no-drag}
