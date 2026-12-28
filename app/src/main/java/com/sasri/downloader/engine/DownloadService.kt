@@ -77,6 +77,7 @@ class DownloadService : Service() {
 
 fun fmtSize(b: Long): String = when {
     b <= 0 -> "—"
+    b < 1024 -> "$b B"
     b < 1024 * 1024 -> "%.0f KB".format(b / 1024.0)
     b < 1024L * 1024 * 1024 -> "%.1f MB".format(b / 1048576.0)
     else -> "%.2f GB".format(b / 1073741824.0)

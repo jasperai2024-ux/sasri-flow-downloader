@@ -240,7 +240,7 @@ object Web {
             }
         }
         w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        w.setBackgroundColor(0xFF081012.toInt())
+        w.setBackgroundColor(android.graphics.Color.WHITE) // pages that set no colour of their own expect white paper
         w.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = true
             setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = false
@@ -362,7 +362,7 @@ fun BrowserScreen() {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(if (t.incognito) Color(0xF2241446) else Color(0xF2101E21)).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (t.url != null) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.Soft, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { if (t.view.canGoBack()) t.view.goBack() else { t.url = null; t.view.loadUrl("about:blank") } }.padding(12.dp))
-            AddressBar(field, { field = it }, t.url != null, t.incognito, Modifier.weight(1f)) { focus.clearFocus(); Web.open(t, field) }
+            AddressBar(field, { field = it }, t.url?.startsWith("https://") == true, t.incognito, Modifier.weight(1f)) { focus.clearFocus(); Web.open(t, field) }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, accent, RoundedCornerShape(8.dp)).clickable { tabsSheet = true }, contentAlignment = Alignment.Center) {
                 Text("${Web.tabs.size}", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp)

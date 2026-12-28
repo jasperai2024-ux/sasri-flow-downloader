@@ -8,7 +8,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.sasri.downloader.engine.Downloads
 import com.sasri.downloader.engine.Item
 import com.sasri.downloader.engine.Prefs
@@ -82,8 +84,11 @@ class BrowserTest {
         open(); tap(id)
         until("the question for $name") { Ui.webFile.value != null }
         val f = Ui.webFile.value!!; assertEquals(name, f.name)
-        if (id == "plain") { SystemClock.sleep(900); shot("save-file") }
-        ui { f.start(); Ui.webFile.value = null }
+        if (id == "plain") { // press the real button once; the other files go through the same sheet
+            val b = device.wait(Until.findObject(By.text("Download")), 15000); SystemClock.sleep(700); shot("save-file")
+            assertTrue("the Download button is on screen", b != null); b.click()
+            until("the sheet to close") { Ui.webFile.value == null }
+        } else ui { f.start(); Ui.webFile.value = null }
         until("$name to be saved") { saved(name) != null }
         assertEquals(size, bytes(saved(name)!!)); assertEquals(1, tabs())
     }
