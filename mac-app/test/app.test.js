@@ -23,7 +23,7 @@ app.whenReady().then(async () => {
   const guest = () => webContents.getAllWebContents().find(x => x.getType() === 'webview');
   const tabs = () => ui('Tabs.list.length'), url = () => guest().getURL(), blocked = () => ui('Tabs.get().blocked');
   const items = () => ui('sasri.items()'), size = n => fs.statSync(path.join(saved, n)).size;
-  async function open() { await ui(`go('browser'); Tabs.open(Tabs.get(), ${JSON.stringify(home)}); 0`); await until(async () => url() === home && !guest().isLoading() && await guest().executeJavaScript('document.readyState==="complete" && !!window.plain'), 'the test page'); await wait(300); }
+  async function open() { await ui(`go('browser'); Tabs.open(Tabs.get(), ${JSON.stringify(home)}); 0`); await until(async () => url() === home && !guest().isLoading() && await guest().executeJavaScript('document.readyState==="complete" && !!window.plain'), 'the test page'); await guest().executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,300))))'); /* drawn, so clicks can land */ }
   async function click(id) {
     const g = guest(), p = await g.executeJavaScript(`(()=>{const r=document.getElementById('${id}').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
     for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) g.sendInputEvent({ type, ...p, button: 'left', clickCount: 1 });
